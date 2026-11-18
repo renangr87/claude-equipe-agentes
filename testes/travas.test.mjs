@@ -133,9 +133,14 @@ test('mapa primeiro: barra, consulta, libera; fuga na segunda tentativa; zera no
   assert.ok(registro(claude).some((l) => l[1] === 'mapa' && l[2] === 'fuga-sem-tentar' && l[4] === 'Explore'));
   // O mapa foi tentado e deu erro: a segunda tentativa passa, como fuga.
   assert.equal(decisao(ler('ag4', 'Read', { file_path: arq })), 'deny');
-  rodar(POS, { hook_event_name: 'PostToolUseFailure', session_id: 'sm', agent_id: 'ag4', agent_type: 'Explore', cwd: raiz, tool_name: 'mcp__codebase-memory__search_graph', tool_input: {} }, env);
+  rodar(POS, { hook_event_name: 'PostToolUseFailure', session_id: 'sm', agent_id: 'ag4', agent_type: 'Explore', cwd: raiz, tool_name: 'mcp__codebase-memory__search_graph', tool_input: {}, error: `MCP error -32000: project not found at ${raiz}\n(use list_projects)` }, env);
   assert.equal(ler('ag4', 'Read', { file_path: arq }), null);
   assert.ok(registro(claude).some((l) => l[1] === 'mapa' && l[2] === 'fuga' && l[4] === 'Explore'));
+  // O começo da mensagem do erro vai para o diário, sem o caminho do computador.
+  const diario = path.join(claude, 'equipe-diario');
+  const erros = fs.readdirSync(diario).filter((n) => /^mapa-erros-\d{4}-\d{2}\.log$/.test(n)).map((n) => fs.readFileSync(path.join(diario, n), 'utf8')).join('');
+  assert.match(erros, /\tsearch_graph\tExplore\tMCP error -32000: project not found at <caminho> \(use list_projects\)\n$/);
+  assert.ok(!erros.includes(raiz) && !erros.includes(path.basename(raiz)));
   // O revisor lendo o diff passa; o código fora da mudança, não; o arquivo que a sessão mudou, sim.
   escrever(path.join(raiz, '.revisao', 'diff.patch'), 'diff\n');
   assert.equal(ler('rv1', 'Read', { file_path: path.join(raiz, '.revisao', 'diff.patch') }, 'revisor'), null);
@@ -248,7 +253,7 @@ test('briefing: implementador precisa de objetivo, escopo com caminho, critério
 });
 
 test('briefing: verificador, revisor e Explore; outros agentes e subagentes ficam de fora', () => {
-  const { env } = ambiente();
+  const { claude, env } = ambiente();
   const raiz = projeto();
   const agente = (subagent_type, prompt, extra = {}) => rodar(PRE, { session_id: 'sv', cwd: raiz, tool_name: 'Agent', tool_input: { subagent_type, prompt }, ...extra }, env);
   assert.equal(decisao(agente('verificador', 'Rode os testes do app.')), 'deny');
@@ -266,6 +271,32 @@ test('briefing: verificador, revisor e Explore; outros agentes e subagentes fica
   assert.equal(g.hookSpecificOutput.updatedInput.model, 'sonnet');
   assert.equal(g.hookSpecificOutput.updatedInput.prompt, 'x');
   assert.equal(rodar(PRE, { session_id: 'sv', cwd: raiz, tool_name: 'Agent', tool_input: { subagent_type: 'general-purpose', prompt: 'x', model: 'opus' } }, env), null);
+  // O esforço vai junto, em alto (sem ele, o agente herda o médio da sessão); o que o mestre
+  // pediu fica como está.
+  assert.equal(g.hookSpecificOutput.updatedInput.effort, 'high');
+  const comEsforco = rodar(PRE, { session_id: 'sv', cwd: raiz, tool_name: 'Agent', tool_input: { subagent_type: 'general-purpose', prompt: 'x', effort: 'low' } }, env);
+  assert.equal(comEsforco.hookSpecificOutput.updatedInput.effort, 'low');
+  assert.equal(comEsforco.hookSpecificOutput.updatedInput.model, 'sonnet');
+  // Falha de outro tipo não muda nada; a que fala do esforço (Claude Code antigo) faz a
+  // equipe parar de mandar o campo, e a troca de modelo segue.
+  const falhou = (error, tipo = 'general-purpose') => rodar(POS, { hook_event_name: 'PostToolUseFailure', session_id: 'sv', cwd: raiz, tool_name: 'Agent', tool_input: { subagent_type: tipo, prompt: 'x', model: 'sonnet', effort: 'high' }, error }, env);
+  falhou('Agent type not found');
+  falhou('Invalid input: unrecognized key effort', 'implementador');
+  falhou('the agent ran out of effort budget');
+  // Esforço errado pedido pelo próprio mestre não desliga o da equipe.
+  rodar(POS, { hook_event_name: 'PostToolUseFailure', session_id: 'sv', cwd: raiz, tool_name: 'Agent', tool_input: { subagent_type: 'general-purpose', prompt: 'x', effort: 'ultra' }, error: 'Invalid enum value for effort' }, env);
+  assert.equal(agente('general-purpose', 'x').hookSpecificOutput.updatedInput.effort, 'high');
+  // Com sonnet pedido de propósito e sem esforço, só o esforço entra; opus fica como está.
+  const soEsforco = rodar(PRE, { session_id: 'sv', cwd: raiz, tool_name: 'Agent', tool_input: { subagent_type: 'general-purpose', prompt: 'x', model: 'sonnet' } }, env);
+  assert.equal(soEsforco.hookSpecificOutput.updatedInput.effort, 'high');
+  assert.equal(soEsforco.hookSpecificOutput.updatedInput.model, 'sonnet');
+  assert.equal(rodar(PRE, { session_id: 'sv', cwd: raiz, tool_name: 'Agent', tool_input: { subagent_type: 'general-purpose', prompt: 'x', model: 'sonnet', effort: 'medium' } }, env), null);
+  falhou('InputValidationError: unrecognized key "effort"');
+  const semEsforco = agente('general-purpose', 'x').hookSpecificOutput.updatedInput;
+  assert.equal(semEsforco.model, 'sonnet');
+  assert.ok(!('effort' in semEsforco));
+  assert.ok(registro(claude).some((l) => l[1] === 'modelo' && l[2] === 'sem-esforco'));
+  assert.equal(rodar(PRE, { session_id: 'sv', cwd: raiz, tool_name: 'Agent', tool_input: { subagent_type: 'general-purpose', prompt: 'x', model: 'sonnet' } }, env), null);
   assert.equal(agente('implementador', 'x', { agent_id: 'sub', agent_type: 'Plan' }), null);
 });
 
@@ -569,6 +600,7 @@ test('convergência: a mesma falha depois de duas tentativas avisa o mestre e ba
   // Com outra abordagem registrada (título e lista numerada), com opus, ou noutra tarefa: segue.
   assert.equal(implementador(`${bom}\n\n## Já tentado\n1. trocar a ordem do desconto: o total continuou 100`), null);
   assert.equal(implementador(bom, { model: 'opus' }), null);
+  assert.equal(implementador(bom, { model: 'fable' }), null);
   assert.equal(implementador('Objetivo: tela de perfil.\nEscopo: lib/perfil.dart.\nCritério de aceite: abre.\nComo verificar: flutter test'), null);
   // "Passou" só no texto, ou só o lint verde, não zera: o teste que falhou continua aberto.
   fimVerificador('flutter test: passou (12 de 12).');
@@ -872,9 +904,23 @@ test('briefing do revisor: diff velho, diff que não cobre a mudança e área se
   const p = 'Diff: .revisao/diff.patch. Arquivos novos: lib/novo.dart, lib/auth/sessao.dart. Objetivo: w.';
   assert.match(motivo(revisor(p)), /área sensível \(lib\/auth\/sessao\.dart\): chame o revisor com model: opus/);
   assert.equal(revisor(p, { model: 'opus' }), null);
+  assert.equal(revisor(p, { model: 'fable' }), null);
   // Válvula: o mesmo briefing de novo passa e fica registrado.
   assert.equal(revisor(p), null);
   assert.ok(registro(claude).some((l) => l[1] === 'revisor' && l[2] === 'valvula'));
+});
+
+test('mapa: o resumo do erro troca caminhos e nomes de projeto, e corta o texto', async () => {
+  const { resumoDoErro } = await import(new URL('../hooks/equipe-mapa.mjs', import.meta.url).href);
+  const r = (error) => resumoDoErro({ error });
+  assert.equal(r('cannot open C:\\Users\\Nome Sobrenome\\projetos\\app-x\\lib'), 'cannot open <caminho>');
+  assert.equal(r('file "C:\\Users\\Nome Sobrenome\\a.dart" not indexed'), 'file "<caminho>" not indexed');
+  assert.equal(r('symbol not found in lib/tela_x.dart (line 3)'), 'symbol not found in <caminho> (line 3)');
+  assert.equal(r('project not found: C-Users-nome-projetos-app-x'), 'project not found: <projeto>');
+  assert.equal(r('project not found: home-nome-app-x; use list_projects'), 'project not found: <projeto>; use list_projects');
+  assert.equal(r('MCP error -32000: Connection closed'), 'MCP error -32000: Connection closed');
+  assert.equal(resumoDoErro({ tool_response: { error: 'index is empty' } }), 'index is empty');
+  assert.ok(r('x'.repeat(5000)).length <= 160);
 });
 
 // ---------- o que a sessão mudou: também pelo terminal ----------
@@ -949,6 +995,83 @@ test('prova: o fim barra uma vez sem verde; linha da lista sem filtro passando l
   editar();
   rodou('flutter test', true, { tool_response: { stdout: '00:02 +11 -1: Some tests failed.', stderr: '' } });
   assert.match(fim().reason, /falhou com o código de agora/);
+});
+
+test('prova: linha da lista em segundo plano ou que passou do tempo não é verde, e a cobrança diz como rodar', () => {
+  const { env } = ambiente();
+  const raiz = projeto({ mapa: false });
+  const sessao = 'pvf';
+  const arq = path.join(raiz, 'lib', 'a1.dart');
+  const pedido = (prompt) => rodar(EVENTOS, { hook_event_name: 'UserPromptSubmit', session_id: sessao, cwd: raiz, prompt }, env);
+  const editar = () => { fs.appendFileSync(arq, `// ${Math.random()}\n`); rodar(POS, { session_id: sessao, cwd: raiz, tool_name: 'Edit', tool_input: { file_path: arq } }, env); };
+  const rodou = (ok, extra = {}, ti = {}) => rodar(POS, { hook_event_name: ok ? 'PostToolUse' : 'PostToolUseFailure', session_id: sessao, cwd: raiz, tool_name: 'Bash', tool_input: { command: 'flutter test', ...ti }, agent_type: 'verificador', agent_id: 'v1', ...extra }, env);
+  const fim = () => rodar(EVENTOS, { hook_event_name: 'Stop', session_id: sessao, cwd: raiz }, env);
+  // Lançada em segundo plano: o que volta não é o resultado.
+  pedido('corrija o total');
+  editar();
+  rodou(true, { tool_response: { stdout: '', stderr: '' } }, { run_in_background: true });
+  let s = fim();
+  assert.match(s.reason, /"flutter test" foi para segundo plano, e o resultado não entrou na conta/);
+  assert.match(s.reason, /em primeiro plano, com o tempo limite do comando maior que a duração da suíte/);
+  // O Claude Code mandou para segundo plano no meio do caminho: sem código de saída, não é verde.
+  pedido('agora o frete');
+  editar();
+  rodou(true, { tool_response: { stdout: '', stderr: '', backgroundTaskId: 'b1' } });
+  assert.match(fim().reason, /foi para segundo plano/);
+  pedido('e o imposto');
+  editar();
+  rodou(true, { tool_response: 'Command running in background with ID: b2. Output is being written to: saida.txt' });
+  assert.match(fim().reason, /foi para segundo plano/);
+  // Passou do tempo do terminal.
+  pedido('e o desconto');
+  editar();
+  rodou(false, { error: 'Command timed out after 10m 0s' });
+  assert.match(fim().reason, /"flutter test" passou do tempo do terminal.*timeout de até 60 minutos/s);
+  // Depois da pendente, a mesma linha termina em primeiro plano: vale o resultado dela.
+  pedido('mais um');
+  editar();
+  rodou(true, {}, { run_in_background: true });
+  rodou(true, {}, { timeout: 1800000 });
+  assert.equal(fim(), null);
+  pedido('outro');
+  editar();
+  rodou(true, {}, { run_in_background: true });
+  rodou(false);
+  s = fim();
+  assert.match(s.reason, /falhou com o código de agora \(flutter test\)/);
+  assert.doesNotMatch(s.reason, /segundo plano/);
+  // Teste que fala em "timed out" na saída e passou continua verde.
+  pedido('último');
+  editar();
+  rodou(true, { tool_response: { stdout: '+12: request timed out after 5s is retried\nCommand timed out after 5000 milliseconds: git fetch (esperado)\nAll tests passed!', stderr: '' } });
+  assert.equal(fim(), null);
+  // Teste vermelho cuja saída traz "Command timed out after" (mensagem de biblioteca) é falha,
+  // não pendência: mesmo com um verde antes, com o mesmo código.
+  pedido('mais este');
+  editar();
+  rodou(true);
+  rodou(false, { error: 'Exit code 1\n  Command timed out after 5000 milliseconds: git fetch\n1 test failed' });
+  s = fim();
+  assert.match(s.reason, /falhou com o código de agora \(flutter test\)/);
+  assert.doesNotMatch(s.reason, /passou do tempo do terminal/);
+  // A ordem comum do verificador: o teste passa do tempo, o lint roda depois e passa. A
+  // pendência do teste continua na cobrança.
+  const lint = (ok) => rodar(POS, { hook_event_name: ok ? 'PostToolUse' : 'PostToolUseFailure', session_id: sessao, cwd: raiz, tool_name: 'Bash', tool_input: { command: 'flutter analyze' }, agent_type: 'verificador', agent_id: 'v1' }, env);
+  pedido('e mais este');
+  editar();
+  rodou(false, { error: 'Command timed out after 10m 0s' });
+  lint(true);
+  s = fim();
+  assert.match(s.reason, /"flutter test" passou do tempo do terminal/);
+  assert.match(s.reason, /em primeiro plano/);
+  // Pendência de uma versão antiga do código não aparece: o código mudou depois dela.
+  pedido('por fim');
+  editar();
+  rodou(true, {}, { run_in_background: true });
+  editar();
+  s = fim();
+  assert.match(s.reason, /nenhuma linha da lista rodou depois da última mudança/);
+  assert.doesNotMatch(s.reason, /segundo plano/);
 });
 
 test('prova: "sem testes" no pedido, projeto sem lista e só documentação não cobram', () => {

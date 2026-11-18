@@ -77,7 +77,7 @@ export const TRAVAS = [
   { nome: 'push', quando: /^(Bash|PowerShell)$/, rodar: push ? push.decidirPush : nada, saida: { tipo: 'aprovacao', como: 'pede a aprovação do usuário; com o pedido de push, passa' } },
   { nome: 'teste-trava', quando: /^(Bash|PowerShell|Write|Edit|MultiEdit)$/, rodar: pedirTesteDeTrava, saida: { tipo: 'aprovacao', como: 'pede a aprovação do usuário' } },
   { nome: 'briefing', quando: /^(Agent|Task)$/, rodar: briefing ? briefing.decidirBriefing : nada, saida: { tipo: 'valvula', como: 'o mesmo briefing mandado de novo passa' } },
-  { nome: 'modelo', quando: /^(Agent|Task)$/, rodar: briefing ? briefing.modeloDoGenerico : nada, saida: { tipo: 'nao-barra', como: 'só troca o modelo; model: opus no pedido mantém' } },
+  { nome: 'modelo', quando: /^(Agent|Task)$/, rodar: briefing ? briefing.modeloDoGenerico : nada, saida: { tipo: 'nao-barra', como: 'só troca o modelo e o esforço; model: opus e effort no pedido mantêm' } },
   { nome: 'revisor', quando: /^(Agent|Task)$/, rodar: revisao ? revisao.decidirRevisor : nada, saida: { tipo: 'valvula', como: 'o mesmo briefing mandado de novo passa' } },
   { nome: 'convergencia', quando: /^(Agent|Task)$/, rodar: convergencia ? convergencia.decidirConvergencia : nada, saida: { tipo: 'usuario', como: 'a tentativa replanejada passa; depois de três falhas, a próxima mensagem do usuário libera' } },
   { nome: 'paralelo', quando: /^(Agent|Task)$/, rodar: paralelo ? paralelo.decidirParalelo : nada, saida: { tipo: 'valvula', como: 'o mesmo briefing mandado de novo passa' } },

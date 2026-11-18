@@ -6,7 +6,7 @@
 //     agora; um diff de ontem, ou gravado antes da última edição, não serve;
 //   - o diff cobre tudo o que a sessão mudou e que pede revisão; arquivo novo, que o
 //     "git diff HEAD" não mostra, precisa estar citado no briefing;
-//   - mudança em área sensível vai com model: opus.
+//   - mudança em área sensível vai com model: opus (fable também vale).
 // Ao barrar, diz o que falta e como gravar o diff de novo. Válvula: o mesmo briefing mandado
 // de novo passa e fica registrado. Trava de retrabalho: erro ou dúvida deixa passar.
 import fs from 'node:fs';
@@ -91,7 +91,7 @@ export function decidirRevisor(entrada) {
       if (fora.length) faltas.push(`o diff não inclui ${fora.slice(0, 5).map((a) => a.rel).join(', ')}${fora.length > 5 ? ' ...' : ''} (arquivo novo: liste em "Arquivos novos"; já commitado: grave o diff a partir da base da sessão)`);
     }
     const sensiveis = pendentes.filter((a) => a.sensivel).map((a) => a.rel);
-    if (sensiveis.length && !/opus/i.test(String(ti.model || ''))) faltas.push(`a mudança toca área sensível (${sensiveis.slice(0, 3).join(', ')}): chame o revisor com model: opus`);
+    if (sensiveis.length && !/opus|fable/i.test(String(ti.model || ''))) faltas.push(`a mudança toca área sensível (${sensiveis.slice(0, 3).join(', ')}): chame o revisor com model: opus`);
   }
   if (!faltas.length) return null;
   const marca = marcaDoTexto(`${ti.model || ''}\n${prompt}`);

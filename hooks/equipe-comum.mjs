@@ -383,7 +383,7 @@ export function registrarTrava(trava, decisao, ms, entrada) {
     if (Math.random() < 0.02) {
       const limite = Date.now() - 60 * 86400000;
       for (const n of fs.readdirSync(pasta)) {
-        if (!/^travas-\d{4}-\d{2}\.log$/.test(n)) continue;
+        if (!/^(travas|mapa-erros)-\d{4}-\d{2}\.log$/.test(n)) continue;
         try { if (fs.statSync(path.join(pasta, n)).mtimeMs < limite) fs.unlinkSync(path.join(pasta, n)); } catch { /* segue */ }
       }
     }

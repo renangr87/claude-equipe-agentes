@@ -22,7 +22,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
-  anotacoes, anotar, caminhoReal, chaveDaChamada, desligada, EXTENSOES_CODIGO, ehCodigo, fatosRapidos, lerEstado, tipoDoAgente,
+  anotacoes, anotar, caminhoReal, chaveDaChamada, desligada, EXTENSOES_CODIGO, ehCodigo, fatosRapidos, lerEstado, pastaDiario, tipoDoAgente,
 } from './equipe-comum.mjs';
 import { arquivosDaSessao, chaveDaSessao } from './equipe-entrega.mjs';
 
@@ -136,6 +136,38 @@ export function anotarFalhaDoMapa(entrada) {
   if (!chave) return false;
   anotar(chave, 'mapa-falhou');
   return true;
+}
+
+// O texto do erro de uma consulta ao mapa, de qualquer agente, vai para
+// equipe-diario/mapa-erros-AAAA-MM.log: hora, ferramenta, agente e o começo da mensagem, com
+// os caminhos trocados por <caminho>. É o que a retrospectiva mostra para dizer por que o
+// mapa falha (programa fora do ar, projeto sem índice, parâmetro errado).
+export function resumoDoErro(entrada) {
+  const r = entrada.tool_response;
+  const bruto = typeof entrada.error === 'string' && entrada.error ? entrada.error
+    : typeof r === 'string' ? r
+      : r && typeof r === 'object' ? String(r.error || r.message || r.stderr || r.output || JSON.stringify(r)) : '';
+  return bruto.slice(0, 600)
+    // Caminho do Windows (pode ter espaço): até a aspa ou o fim da linha.
+    .replace(/[A-Za-z]:[\\/][^"'\r\n<>|]*/g, '<caminho>')
+    // Qualquer palavra com barra (caminho absoluto ou relativo) e o nome que o mapa dá ao
+    // projeto, feito do caminho (C-Users-..., home-...).
+    .replace(/[^\s"'()<>]*[\\/][^\s"'()<>]*/g, '<caminho>')
+    .replace(/\b(?:[A-Za-z]-)?(?:Users|home|mnt|var|opt|srv)-[A-Za-z0-9_.-]+/g, '<projeto>')
+    .replace(/\s+/g, ' ').trim().slice(0, 160);
+}
+export function registrarErroDoMapa(entrada) {
+  const nome = String(entrada.tool_name || '');
+  if (!/^mcp__codebase-memory__/.test(nome)) return false;
+  try {
+    const pasta = pastaDiario();
+    fs.mkdirSync(pasta, { recursive: true });
+    const agora = new Date();
+    const limpo = (s) => String(s || '').replace(/[\t\r\n]+/g, ' ');
+    const linha = [agora.toISOString(), limpo(nome.replace(/^mcp__codebase-memory__/, '')), limpo(tipoDoAgente(entrada)), limpo(resumoDoErro(entrada)) || '(sem mensagem)'].join('\t');
+    fs.appendFileSync(path.join(pasta, `mapa-erros-${agora.toISOString().slice(0, 7)}.log`), `${linha}\n`);
+    return true;
+  } catch { return false; }
 }
 
 // Pedido atual do mestre (gravado pelo hook do envio do pedido).

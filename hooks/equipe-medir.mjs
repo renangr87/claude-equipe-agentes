@@ -57,7 +57,9 @@ function opcoes(argv) {
 // ---------- preço (US$ por milhão de tokens, docs/modelos.md) ----------
 // Na assinatura não se paga por token, mas a proporção mostra o que consome o limite.
 const PRECOS = [
-  [/fable|mythos/i, { e: 10, s: 50, l: 0.25 }],
+  // O 5.2 baixou o preço; os anteriores (5 e 5.1) seguem no preço antigo.
+  [/(?:fable|mythos)-5(?:-[01])?(?:-\d{6,})?(?![-\d])/i, { e: 10, s: 50, l: 0.25 }],
+  [/fable|mythos/i, { e: 8, s: 40, l: 0.2 }],
   [/opus/i, { e: 4, s: 20, l: 0.2 }],
   [/sonnet/i, { e: 2, s: 10, l: 0.1 }],
   [/haiku/i, { e: 0.1, s: 0.5, l: 0.01, alto: { e: 0.5, s: 2.5, l: 0.05 }, limite: 100000 }],
@@ -67,7 +69,7 @@ function entradaTotal(u) {
   return (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
 }
 
-function custo(modelo, u) {
+export function custo(modelo, u) {
   const achado = PRECOS.find(([re]) => re.test(modelo || ''));
   if (!achado) return 0;
   const p = achado[1];
@@ -828,7 +830,7 @@ export function medir({ dias = 7, projeto = '', raiz = '', diario = '' } = {}) {
 // Os despachantes (pre, pos, eventos) gravam o tempo do processo inteiro; no "eventos" a
 // decisão é o nome do evento do hook.
 const DESPACHANTES = ['pre', 'pos', 'eventos'];
-const INTERVENCAO = /^(barrou|pediu|avisou|sonnet|parou|entregou-falha|entregou-no-fim)$/;
+const INTERVENCAO = /^(barrou|pediu|avisou|sonnet|esforco|parou|entregou-falha|entregou-no-fim)$/;
 const NOME_VALIDO = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/;
 
 function percentil(ordenados, p) {
@@ -842,6 +844,28 @@ export function mediana(lista) {
   return o.length % 2 ? o[m] : (o[m - 1] + o[m]) / 2;
 }
 
+// Erros das consultas ao mapa no período (equipe-diario/mapa-erros-AAAA-MM.log): total e as
+// mensagens mais comuns, com a ferramenta. Números e códigos viram # para juntar os iguais.
+export function lerErrosDoMapa(pasta, desdeMs) {
+  const r = { total: 0, comuns: [] };
+  let nomes = [];
+  try { nomes = fs.readdirSync(pasta).filter((n) => /^mapa-erros-\d{4}-\d{2}\.log$/.test(n)).sort(); } catch { return r; }
+  const conta = new Map();
+  for (const n of nomes) {
+    let texto = '';
+    try { texto = fs.readFileSync(path.join(pasta, n), 'utf8'); } catch { continue; }
+    for (const l of texto.split('\n')) {
+      const [quando, ferramenta, , mensagem] = l.split('\t');
+      if (!mensagem || !(Date.parse(quando) >= desdeMs)) continue;
+      r.total++;
+      const chave = `${ferramenta}: ${mensagem.replace(/\b[0-9a-f]{8,}\b/gi, '#').replace(/\d+/g, '#').slice(0, 110)}`;
+      conta.set(chave, (conta.get(chave) || 0) + 1);
+    }
+  }
+  r.comuns = [...conta.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([texto, vezes]) => ({ texto, vezes }));
+  return r;
+}
+
 export function lerTravas(pasta, desdeMs, sessoes = null) {
   const r = {
     linhas: 0, porTrava: {}, tempos: {}, mapa: { chamadas: 0, fugas: 0, semTentar: 0 }, entregasSemVerificar: 0,
@@ -851,12 +875,14 @@ export function lerTravas(pasta, desdeMs, sessoes = null) {
     conclusoesSemRevisao: 0, conclusoesComRevisor: 0, pausasSemRevisao: 0, foraDoEscopo: 0,
     // Vezes que cada trava mudou o rumo (barrou, pediu, avisou, trocou o modelo, mandou parar).
     intervencoes: {},
+    errosDoMapa: { total: 0, comuns: [] },
   };
   // Sessões com a cobrança da revisão em aberto: se um revisor terminou depois dela.
   const cobradas = new Map();
   const sessaoDe = (chave) => { const c = String(chave || ''); const i = c.lastIndexOf('-'); return i > 0 ? c.slice(0, i) : c; };
   let nomes = [];
   try { nomes = fs.readdirSync(pasta).filter((n) => /^travas-\d{4}-\d{2}\.log$/.test(n)).sort(); } catch { return r; }
+  r.errosDoMapa = lerErrosDoMapa(pasta, desdeMs);
   const porDespachante = {};
   const chamadasMapa = new Map();
   for (const n of nomes) {
@@ -1250,6 +1276,8 @@ function textoTravas(tv) {
     if (partes.length) out.push(`- ${nome}: ${partes.join(', ')}.`);
   }
   const m = tv.mapa;
+  const em = tv.errosDoMapa;
+  if (em && em.total) out.push(`- Erros nas consultas ao mapa: ${em.total}. Mais comuns: ${em.comuns.map((c) => `"${c.texto}" (${c.vezes}x)`).join('; ')}. É a causa do "mapa: falhou": conserte por ela (programa do mapa, índice do projeto ou o jeito de chamar a ferramenta), não pela trava.`);
   out.push(`- Fugas do mapa: ${m.fugas}${m.chamadas ? ` de ${m.chamadas} (${pct((100 * m.fugas) / m.chamadas)})` : ''}${m.semTentar ? `, ${m.semTentar} delas sem nem tentar o mapa` : ''}. Base: chamadas do Explore e do revisor que consultaram o mapa ou fugiram dele.`);
   out.push(`- Entregas sem verificação: ${tv.entregasSemVerificar}. Mudanças concluídas sem chamar o revisor depois da cobrança: ${tv.conclusoesSemRevisao}${tv.conclusoesComRevisor ? `; com o revisor chamado, mas sem aprovação reconhecida (reprovou, ou veio sem veredito): ${tv.conclusoesComRevisor}` : ''}${tv.pausasSemRevisao ? `. Pausas para perguntar ao usuário (não contam como conclusão): ${tv.pausasSemRevisao}` : ''}.`);
   const tempos = DESPACHANTES.filter((d) => tv.tempos[d]).map((d) => { const t = tv.tempos[d]; return `${d} ${ms(t.media)} em média, p95 ${ms(t.p95)}, pior ${ms(t.pior)} (${t.vezes}x)`; });

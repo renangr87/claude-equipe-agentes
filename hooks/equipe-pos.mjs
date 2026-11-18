@@ -20,10 +20,11 @@ import { carregarModulo, fatosRapidos, lerEntrada, registrarTrava, tipoDoAgente 
 
 // Cada módulo à parte: um quebrado não leva os outros junto, e a falha vai para o registro.
 const carregar = (arquivo) => carregarModulo(import.meta.url, arquivo);
-const [analisador, entrega, mapa, convergencia, prova, push, paralelo, sobras, objetivo] = await Promise.all([
+const [analisador, entrega, mapa, convergencia, prova, push, paralelo, sobras, objetivo, briefing] = await Promise.all([
   carregar('./equipe-analisar.mjs'), carregar('./equipe-entrega.mjs'), carregar('./equipe-mapa.mjs'),
   carregar('./equipe-convergencia.mjs'), carregar('./equipe-prova.mjs'), carregar('./equipe-push.mjs'),
   carregar('./equipe-paralelo.mjs'), carregar('./equipe-sobras.mjs'), carregar('./equipe-objetivo.mjs'),
+  carregar('./equipe-briefing.mjs'),
 ]);
 
 const tentar = (f) => { try { return f(); } catch { return null; } };
@@ -41,7 +42,11 @@ export function tratar(entrada) {
     if (terminal && tipo === 'implementador' && entrega) tentar(() => entrega.anotarFerramenta(entrada, listaDoVerificador(entrada)));
     if (terminal && prova) tentar(() => prova.anotarExecucao(entrada));
     if (/^(Agent|Task)$/.test(nome) && paralelo) tentar(() => paralelo.falhaAoLancar(entrada));
-    // Consulta ao mapa que deu erro: a trava do mapa deixa a leitura seguinte passar.
+    // O agente genérico falhou por causa do esforço que a equipe acrescentou: não manda mais.
+    if (/^(Agent|Task)$/.test(nome) && briefing && tentar(() => briefing.falhaDoEsforco(entrada))) registrarTrava('modelo', 'sem-esforco', 0, entrada);
+    // Consulta ao mapa que deu erro: o começo da mensagem vai para o diário (a retrospectiva
+    // mostra a causa), e a trava do mapa deixa a leitura seguinte passar.
+    if (/^mcp__codebase-memory__/.test(nome) && mapa) tentar(() => mapa.registrarErroDoMapa(entrada));
     if (/^mcp__codebase-memory__/.test(nome) && mapa && tentar(() => mapa.anotarFalhaDoMapa(entrada))) registrarTrava('mapa', 'falhou', 0, entrada);
     // Read do mestre que falhou (arquivo grande demais, por exemplo): a conta da leitura volta.
     if (nome === 'Read' && mapa && tentar(() => mapa.devolverLeitura(entrada))) registrarTrava('orcamento', 'devolveu', 0, entrada);

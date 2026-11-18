@@ -78,14 +78,45 @@ export function deuCerto(entrada) {
   return true;
 }
 
-// Depois de um comando de terminal (qualquer agente): anota se for uma linha da lista.
+// O comando não terminou na vez de quem rodou: foi lançado em segundo plano, o Claude Code o
+// mandou para lá, ou passou do tempo do terminal. O que voltou não é o resultado dele.
+// As frases são as do Claude Code. A do tempo esgotado só vale como a primeira linha do erro
+// do próprio comando, sem código de saída: a saída de um teste que falhou e traz "Command
+// timed out after 5000 milliseconds" (mensagem comum de biblioteca) continua sendo falha.
+const FOI_PARA_O_FUNDO = /^\s*Command (is |was )?(running in|moved to|automatically moved to) (the )?background\b/im;
+const PASSOU_DO_TEMPO = /^\s*(Error: )?Command timed out after\b/i;
+const COM_CODIGO_DE_SAIDA = /\bexit code\b/i;
+export function semResultado(entrada) {
+  const ti = entrada.tool_input || {};
+  if (ti.run_in_background) return 'segundo plano';
+  const r = entrada.tool_response;
+  const obj = r && typeof r === 'object' ? r : null;
+  if (obj && (obj.backgroundTaskId || obj.backgroundedByUser || obj.assistantAutoBackgrounded)) return 'segundo plano';
+  const texto = `${typeof r === 'string' ? r : obj ? `${obj.stdout || ''}\n${obj.stderr || ''}\n${obj.output || ''}` : ''}\n${typeof entrada.error === 'string' ? entrada.error : ''}`;
+  if (FOI_PARA_O_FUNDO.test(texto)) return 'segundo plano';
+  // Tempo esgotado só vale em comando que não deu certo (falha ou interrompido), e só pela
+  // mensagem do próprio Claude Code: o erro do comando ou, sem ele, o stderr.
+  const falhou = String(entrada.hook_event_name || '') === 'PostToolUseFailure' || (obj && (obj.interrupted === true || obj.is_error === true));
+  if (!falhou) return null;
+  const erro = typeof entrada.error === 'string' && entrada.error.trim() ? entrada.error : typeof r === 'string' ? r : obj ? String(obj.stderr || '') : '';
+  if (PASSOU_DO_TEMPO.test(erro) && !COM_CODIGO_DE_SAIDA.test(erro)) return 'tempo';
+  return null;
+}
+
+// Depois de um comando de terminal (qualquer agente): anota se for uma linha da lista. A que
+// não terminou na vez (segundo plano, tempo esgotado) fica como pendente: não é verde nem
+// vermelho, e a trava diz ao mestre para rodar em primeiro plano com mais tempo.
 export function anotarExecucao(entrada) {
   const ti = entrada.tool_input || {};
-  if (ti.run_in_background) return null; // ainda não terminou: o resultado não é este
   const sessao = chaveDaSessao(entrada);
   if (!sessao) return null;
   const l = linhaDaLista(ti.command, entrada.cwd);
   if (!l) return null;
+  const pendente = semResultado(entrada);
+  if (pendente) {
+    anotar(sessao, 'execucoes-pendentes', JSON.stringify({ em: Date.now(), linha: l.linha, raiz: l.raiz, motivo: pendente, imp: impressao(l.raiz, arquivosDaSessao(sessao)) || '' }));
+    return { pendente };
+  }
   const r = {
     em: Date.now(),
     linha: l.linha,
@@ -164,16 +195,28 @@ export function provaNoFim(entrada, arquivos = null) {
     if (doPedido) anotar(sessao, 'prova-cobrada', `${x.raiz}|${doPedido}`);
   }
   if (entrada.stop_hook_active) return { bloquear: false, registro: 'concluiu-sem-prova' };
-  const partes = faltas.map(({ raiz, r }) => {
+  const pendentes = anotacoes(sessao, 'execucoes-pendentes').map(lerJson).filter(Boolean);
+  let semResultadoVisto = false;
+  const partes = faltas.map(({ raiz, imp, r }) => {
     const nome = path.basename(raiz);
+    // Uma linha da lista que não terminou na vez de quem rodou, com o código de agora, e que
+    // não teve resultado depois (a mesma linha, o mesmo código). Outra linha que rodou depois
+    // (o lint, por exemplo) não apaga a pendência.
+    const p = pendentes.filter((x) => mesmaPasta(x.raiz, raiz) && (x.imp || '') === imp
+      && !execs.some((e) => mesmaPasta(e.raiz, raiz) && e.imp === imp && e.linha === x.linha && (e.em || 0) >= (x.em || 0))).pop();
+    if (p && !r.falharam.length) {
+      semResultadoVisto = true;
+      return `${nome}: "${p.linha}" ${p.motivo === 'tempo' ? 'passou do tempo do terminal' : 'foi para segundo plano'}, e o resultado não entrou na conta`;
+    }
     if (r.falharam.length) return `${nome}: falhou com o código de agora (${r.falharam.join(', ')})`;
     if (r.passaram.length) return `${nome}: passou ${r.passaram.join(', ')}, mas nenhum teste rodou sem filtro`;
     if (r.filtradas) return `${nome}: só rodou com filtro ou com argumentos a mais`;
     return `${nome}: nenhuma linha da lista rodou depois da última mudança`;
   });
+  const comTempo = semResultadoVisto ? ' A equipe só vê o resultado do comando que termina na vez de quem rodou: peça ao verificador a mesma linha em primeiro plano, com o tempo limite do comando maior que a duração da suíte (timeout de até 60 minutos; nunca em segundo plano).' : '';
   return {
     bloquear: true,
-    motivo: `Trava da equipe: o código mudou e não há verificação verde com o código de agora (${partes.join('; ')}). Chame o verificador com a linha da lista como ela está, sem filtro (por exemplo: ${faltas[0].sugestao}). Se não dá para verificar, ou você ainda não terminou, diga isso ao usuário e encerre de novo: a trava não volta por este código. Se o usuário disse "sem testes", ela também não vale.`,
+    motivo: `Trava da equipe: o código mudou e não há verificação verde com o código de agora (${partes.join('; ')}).${comTempo} Chame o verificador com a linha da lista como ela está, sem filtro (por exemplo: ${faltas[0].sugestao}). Se não dá para verificar, ou você ainda não terminou, diga isso ao usuário e encerre de novo: a trava não volta por este código. Se o usuário disse "sem testes", ela também não vale.`,
     registro: 'barrou',
   };
 }

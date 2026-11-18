@@ -1,21 +1,24 @@
 #!/usr/bin/env node
-// Hook PreToolUse da equipe: chave secreta não entra em arquivo do projeto nem em commit.
+// Hook PreToolUse da equipe: chave secreta não entra em arquivo do projeto, em commit nem no
+// texto de um comando de terminal.
 //
-// Confere o texto que vai ser gravado (Write, Edit, MultiEdit, NotebookEdit) e, num
-// "git commit", as linhas acrescentadas do que vai entrar no commit. Achou uma chave
-// secreta conhecida (service_role do Supabase, sb_secret_, chaves da Anthropic, OpenAI,
-// GitHub, AWS, Stripe, Slack, Telegram, chave privada, URL do Postgres com senha), barra e
-// explica. A chave nunca aparece na mensagem. Chave pública (anon, publishable, a do
+// Confere o texto que vai ser gravado (Write, Edit, MultiEdit, NotebookEdit), o texto do
+// comando de terminal (a chave escrita no comando fica na conversa e, com "permitir sempre",
+// vai parar em texto puro no arquivo de permissões) e, num "git commit", as linhas
+// acrescentadas do que vai entrar no commit. Achou uma chave secreta conhecida (service_role
+// do Supabase, sb_secret_, chave de acesso sbp_, chaves da Anthropic, OpenAI, GitHub, AWS,
+// Stripe, Slack, Telegram, chave privada, URL do Postgres com senha), barra e explica. A chave nunca aparece na mensagem. Chave pública (anon, publishable, a do
 // Firebase no app) passa. Arquivo ignorado pelo git passa: ele não vai para o repositório.
 // Erro vira silêncio: segue o fluxo normal.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { lerEntrada } from './equipe-comum.mjs';
+import { lerEntrada, pastaClaude } from './equipe-comum.mjs';
 
 const PADROES = [
   ['chave secreta do Supabase (sb_secret_)', /\bsb_secret_[A-Za-z0-9_-]{20,}/],
+  ['chave de acesso do Supabase (sbp_)', /\bsbp_(?:v\d+_)?[A-Za-z0-9]{32,}/],
   ['chave da Anthropic', /\bsk-ant-[A-Za-z0-9_-]{20,}/],
   // OpenAI: só com maiúscula e número no meio (classe CSS "sk-skeleton-..." não conta).
   ['chave da OpenAI', /\bsk-(?!ant-)(?:proj-|svcacct-|admin-)?(?=[A-Za-z0-9_-]*[A-Z])(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{40,}/],
@@ -30,11 +33,18 @@ const PADROES = [
 const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.(eyJ[A-Za-z0-9_-]{8,})\.[A-Za-z0-9_-]{8,}/g;
 const POSTGRES = /\b(?:postgres(?:ql)?|mongodb(?:\+srv)?|mysql):\/\/[^:\s/@]+:([^@\s]+)@([^\s/:?'"]+)/gi;
 
-// Nome do tipo de chave achado, ou null. Nunca devolve a chave.
-export function acharSegredo(texto) {
+// Nome do tipo de chave achado, ou null. Nunca devolve a chave. Com { comando: true } (texto de
+// um comando de terminal), o cabeçalho de chave privada só conta com o corpo da chave depois
+// dele: procurar por "-----BEGIN PRIVATE KEY-----" num grep não é ter a chave.
+const CORPO_DE_CHAVE = /-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:\\n|\s)*[A-Za-z0-9+/=]{40,}/;
+export function acharSegredo(texto, { comando = false } = {}) {
   const t = String(texto || '');
   if (!t) return null;
-  for (const [nome, re] of PADROES) if (re.test(t)) return nome;
+  for (const [nome, re] of PADROES) {
+    if (!re.test(t)) continue;
+    if (comando && nome === 'chave privada' && !CORPO_DE_CHAVE.test(t)) continue;
+    return nome;
+  }
   for (const m of t.matchAll(JWT)) {
     try {
       const carga = JSON.parse(Buffer.from(m[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
@@ -47,6 +57,8 @@ export function acharSegredo(texto) {
     const host = m[2].toLowerCase();
     // Banco local de desenvolvimento (supabase start) e senha de exemplo passam.
     if (/^(localhost|127\.0\.0\.1|0\.0\.0\.0|host\.docker\.internal|db|postgres|mongo|mysql|database)$/.test(host)) continue;
+    // Nome sem ponto (o serviço do docker-compose, a máquina da rede local) não é banco na nuvem.
+    if (!host.includes('.')) continue;
     if (/^(postgres|password|senha|\[?your|<|\$\{|\$[A-Z_]|%)$/i.test(senha) || /^(<|\[|\$\{|\$[A-Z_]|%)/.test(senha)) continue;
     return 'URL de banco com senha';
   }
@@ -151,6 +163,7 @@ function adicionadasNoCommit(plano) {
 }
 
 const negar = (motivo) => ({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: motivo } });
+const NO_COMANDO = 'Ponha a chave no .env do projeto (gravar no .env passa) e use a variável no comando: no bash, `set -a; . ./.env; set +a; <comando>` e "$NOME" no lugar da chave; no PowerShell, leia o .env para $env:NOME; ou a opção de arquivo de ambiente do programa (--env-file). Se a chave já apareceu na conversa ou num arquivo de permissões, avise o usuário para trocá-la no painel do serviço.';
 const ORIENTACAO = 'Chave secreta fica só no .env (fora do git) ou no cofre do serviço; no código, leia de variável de ambiente. Se o que precisa é a chave pública (anon ou publishable), use essa. Se o usuário pediu para gravar essa chave aqui, explique o risco e deixe que ele mesmo faça.';
 
 export function decidir(entrada) {
@@ -164,6 +177,8 @@ export function decidir(entrada) {
     return negar(`Barrado pela equipe: o texto para ${path.basename(arquivo) || 'o arquivo'} tem o que parece ser uma ${achado}. ${ORIENTACAO}`);
   }
   if (/^(Bash|PowerShell)$/.test(ferramenta)) {
+    const noComando = acharSegredo(ti.command, { comando: true });
+    if (noComando) return negar(`Barrado pela equipe: o texto do comando tem o que parece ser uma ${noComando}. Chave escrita no comando fica na conversa e, com "permitir sempre", é salva em texto puro no arquivo de permissões. ${NO_COMANDO}`);
     const plano = planoDoCommit(ti.command, entrada.cwd || process.cwd());
     if (!plano) return null;
     let adicionadas;
@@ -175,6 +190,37 @@ export function decidir(entrada) {
   return null;
 }
 
+const real = (p) => {
+  let r = path.resolve(p);
+  try { r = fs.realpathSync(r); } catch { /* fica o caminho dado */ }
+  return process.platform === 'win32' ? r.toLowerCase() : r;
+};
+
+// Arquivos de permissões do Claude Code (do projeto e do usuário) que guardam uma chave
+// secreta numa regra salva (permissions.allow, ask ou deny): a regra "permitir sempre" de um
+// comando que levava a chave. O bloco "env" fica de fora: é onde o usuário guarda chave de
+// propósito. Devolve [{ arquivo, tipo }], sem a chave.
+export function permissoesComSegredo(pastas, casa = pastaClaude()) {
+  const vistos = new Set();
+  const achados = [];
+  const candidatos = [];
+  for (const p of pastas) if (p) candidatos.push(path.join(p, '.claude', 'settings.local.json'), path.join(p, '.claude', 'settings.json'));
+  if (casa) candidatos.push(path.join(casa, 'settings.local.json'), path.join(casa, 'settings.json'));
+  for (const arq of candidatos) {
+    const chave = real(arq);
+    if (vistos.has(chave)) continue;
+    vistos.add(chave);
+    try {
+      if (fs.statSync(arq).size > 2 * 1024 * 1024) continue;
+      const p = (JSON.parse(fs.readFileSync(arq, 'utf8').replace(/^\uFEFF/, '')) || {}).permissions || {};
+      const regras = ['allow', 'ask', 'deny'].flatMap((k) => (Array.isArray(p[k]) ? p[k] : [])).filter((x) => typeof x === 'string');
+      const tipo = acharSegredo(regras.join('\n'), { comando: true });
+      if (tipo) achados.push({ arquivo: arq, tipo });
+    } catch { /* não existe ou não deu para ler */ }
+  }
+  return achados;
+}
+
 function principal() {
   try {
     const d = decidir(lerEntrada());
@@ -184,9 +230,4 @@ function principal() {
   }
 }
 
-const real = (p) => {
-  let r = path.resolve(p);
-  try { r = fs.realpathSync(r); } catch { /* fica o caminho dado */ }
-  return process.platform === 'win32' ? r.toLowerCase() : r;
-};
 if (process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.url))) principal();

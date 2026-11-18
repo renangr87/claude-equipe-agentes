@@ -7,7 +7,7 @@
 // última verificação verde e cujo escopo toca os arquivos da falha.
 //   1º degrau: a mesma falha depois de duas tentativas. O mestre recebe o aviso na próxima
 //      ferramenta, e a próxima chamada do implementador para a mesma falha que não mudou de
-//      abordagem ("Já tentado" com conteúdo) nem de modelo (opus) é barrada uma vez.
+//      abordagem ("Já tentado" com conteúdo) nem de modelo (opus ou fable) é barrada uma vez.
 //   2º degrau: a mesma falha (um arquivo em comum) depois de três tentativas que mexeram
 //      nela, no mesmo pedido. Toda chamada do implementador é barrada, sem válvula, até a
 //      próxima mensagem do usuário: o mestre para e explica. Tarefas diferentes, cada uma com
@@ -256,7 +256,7 @@ export function decidirConvergencia(entrada, ctx = {}) {
   const f = lerEstado(sessao, 'falha-repetida');
   if (!f || !f.sig) return null;
   const prompt = String(ti.prompt || '');
-  if (/opus/i.test(String(ti.model || '')) || temJaTentado(prompt)) return null;
+  if (/opus|fable/i.test(String(ti.model || '')) || temJaTentado(prompt)) return null;
   const arquivos = arquivosDa(f.sig);
   if (!arquivos.length || !tocaAFalha(prompt, arquivos, entrada.cwd)) return null;
   const marca = `${f.episodio}|${crypto.createHash('sha1').update(prompt).digest('hex').slice(0, 16)}`;

@@ -1,6 +1,6 @@
 ---
 name: revisor
-description: Revisa uma mudança de código com contexto limpo, procurando erro de lógica, falha de segurança e fuga de escopo. Use antes de concluir mudança que toca área sensível, passa de 50 linhas ou atinge mais de 3 arquivos. Em área sensível ou migração de banco, chame com model opus. Não tem terminal, por isso o briefing traz o caminho `.revisao/diff.patch` e a lista de arquivos novos.
+description: Revisa uma mudança de código com contexto limpo, procurando erro de lógica, falha de segurança e fuga de escopo. Use antes de concluir mudança que toca área sensível, passa de 50 linhas ou atinge mais de 3 arquivos. Em área sensível ou migração de banco, chame com model opus (fable também vale). Não tem terminal, por isso o briefing traz o caminho `.revisao/diff.patch` e a lista de arquivos novos.
 tools: Read, Grep, Glob, mcp__codebase-memory__index_status, mcp__codebase-memory__index_repository, mcp__codebase-memory__search_graph, mcp__codebase-memory__trace_path, mcp__codebase-memory__get_code_snippet, mcp__codebase-memory__detect_changes, mcp__dart__analyze_files, mcp__dart__lsp
 model: sonnet
 effort: high

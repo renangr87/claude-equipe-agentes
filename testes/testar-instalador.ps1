@@ -262,6 +262,33 @@ Conferir 'modelo: settings.json novo com sonnet' ($r.codigo -eq 0 -and (Ler-Json
 $d3g = Join-Path $base 'modelo-invalido'
 $r = Instalar $d3g @('-ModeloMestre', 'haiku')
 Conferir 'modelo: valor fora da lista recusado antes de instalar' ($r.codigo -ne 0 -and -not (Test-Path (Join-Path $d3g 'agents')))
+$d3h = Join-Path $base 'modelo-fable'
+$r = Instalar $d3h @('-ModeloMestre', 'fable')
+Conferir 'modelo: fable aceito, com o aviso do custo' ($r.codigo -eq 0 -and (Ler-Json (Join-Path $d3h 'settings.json')).model -eq 'fable' -and $r.texto -match 'ATENCAO: o fable custa o dobro')
+Conferir 'modelo: fable fixa o apelido no Fable da equipe' ((Ler-Json (Join-Path $d3h 'settings.json')).env.ANTHROPIC_DEFAULT_FABLE_MODEL -eq 'claude-fable-5-2')
+Conferir 'modelo: sem fable, o apelido nao e fixado' ($null -eq (Ler-Json (Join-Path $d3f 'settings.json')).env.PSObject.Properties['ANTHROPIC_DEFAULT_FABLE_MODEL'])
+
+# 3h. Tempo do terminal: env.BASH_MAX_TIMEOUT_MS entra com os hooks, e o valor do usuario fica
+$s = Ler-Json (Join-Path $d3f 'settings.json')
+Conferir 'tempo do terminal: gravou 60 minutos' ($s.env.BASH_MAX_TIMEOUT_MS -eq '3600000')
+$d3i = Join-Path $base 'tempo-do-usuario'
+New-Item -ItemType Directory -Path $d3i -Force | Out-Null
+[System.IO.File]::WriteAllText((Join-Path $d3i 'settings.json'), '{"env":{"BASH_MAX_TIMEOUT_MS":"900000","OUTRA":"1"}}', $utf8)
+$r = Instalar $d3i @()
+$s = Ler-Json (Join-Path $d3i 'settings.json')
+Conferir 'tempo do terminal: valor do usuario mantido' ($r.codigo -eq 0 -and $s.env.BASH_MAX_TIMEOUT_MS -eq '900000' -and $s.env.OUTRA -eq '1' -and $r.texto -match 'tempo do terminal \(ms\) ja definido \(900000\)')
+$d3j = Join-Path $base 'tempo-com-env'
+New-Item -ItemType Directory -Path $d3j -Force | Out-Null
+[System.IO.File]::WriteAllText((Join-Path $d3j 'settings.json'), '{"env":{"OUTRA":"1"}}', $utf8)
+$r = Instalar $d3j @()
+$s = Ler-Json (Join-Path $d3j 'settings.json')
+Conferir 'tempo do terminal: entra no env que ja existia' ($s.env.BASH_MAX_TIMEOUT_MS -eq '3600000' -and $s.env.OUTRA -eq '1')
+$antes = [System.IO.File]::ReadAllText((Join-Path $d3j 'settings.json'))
+$r = Instalar $d3j @()
+Conferir 'tempo do terminal: repeticao nao muda o settings.json' ($antes.Length -gt 0 -and [System.IO.File]::ReadAllText((Join-Path $d3j 'settings.json')) -ceq $antes)
+$d3k = Join-Path $base 'tempo-sem-hooks'
+$r = Instalar $d3k @('-SemHooks')
+Conferir 'tempo do terminal: sem os hooks, nao grava' ($null -eq (Ler-Json (Join-Path $d3k 'settings.json')).PSObject.Properties['env'])
 
 # 4. JSON invalido: falha sem alterar o arquivo
 $d4 = Join-Path $base 'invalido'

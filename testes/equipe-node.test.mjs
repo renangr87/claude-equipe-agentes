@@ -1058,6 +1058,70 @@ test('segredos: .env, chave de demonstração e textos parecidos com chave passa
   }
 });
 
+test('segredos: chave no texto do comando de terminal é barrada; variável de ambiente passa', () => {
+  const pasta = tmp('segredos-comando');
+  const sbp = 'sb' + 'p_' + 'a1b2c3d4'.repeat(5);
+  const cmd = (command, tool_name = 'Bash') => decisao(SEGREDOS, { tool_name, cwd: pasta, tool_input: { command } });
+  let d = cmd(`SUPABASE_ACCESS_TOKEN=${sbp} npx supabase db push`);
+  assert.equal(d.hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(d.hookSpecificOutput.permissionDecisionReason, /texto do comando.*chave de acesso do Supabase.*\.env/s);
+  assert.ok(!d.hookSpecificOutput.permissionDecisionReason.includes(sbp.slice(-12)), 'a chave não aparece na mensagem');
+  d = cmd(`$env:SUPABASE_SERVICE_ROLE_KEY = '${FALSAS.servico}'; node script.mjs`, 'PowerShell');
+  assert.match(d.hookSpecificOutput.permissionDecisionReason, /service_role/);
+  d = cmd(`psql "${FALSAS.pgRemoto}" -c "select 1"`);
+  assert.match(d.hookSpecificOutput.permissionDecisionReason, /URL de banco com senha/);
+  d = cmd(`git commit -m "chave ${FALSAS.github}" -- a.ts`);
+  assert.match(d.hookSpecificOutput.permissionDecisionReason, /texto do comando/);
+  // Chave privada com o corpo no comando barra; só o cabeçalho (uma busca), não.
+  d = cmd(`printf '%s' '${FALSAS.privada}\n${'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC'.repeat(2)}' > chave.pem`);
+  assert.match(d.hookSpecificOutput.permissionDecisionReason, /chave privada/);
+  // O jeito certo, a chave pública, o banco local e o nome da variável passam.
+  for (const ok of [
+    'set -a; . ./.env; set +a; npx supabase db push',
+    'curl -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" https://exemplo.test/rest/v1/',
+    `curl -H "apikey: ${FALSAS.anon}" https://exemplo.test/rest/v1/`,
+    `psql "${FALSAS.pgLocal}" -c "select 1"`,
+    'grep -rn "sbp_" . ; echo SUPABASE_ACCESS_TOKEN',
+    `grep -rn -- '${FALSAS.privada}' .`,
+    'DATABASE_URL=postgres' + '://app:app@pg:5432/app npm test',
+    'psql "postgres' + 'ql://user:secret@test-db:5432/app" -c "select 1"',
+    'npx supabase db push --env-file .env',
+  ]) assert.equal(cmd(ok), null, ok);
+});
+
+test('boletim: avisa da chave secreta salva num arquivo de permissões, sem mostrar a chave', async () => {
+  const { permissoesComSegredo } = await import(pathToFileURL(SEGREDOS).href);
+  const raiz = projetoGrande();
+  const casa = tmp('casa-segredo');
+  const claude = path.join(casa, '.claude');
+  const env = { HOME: casa, USERPROFILE: casa, CLAUDE_CONFIG_DIR: '', EQUIPE_PASTA_CLAUDE: claude };
+  const sbp = 'sb' + 'p_' + 'a1b2c3d4'.repeat(5);
+  assert.doesNotMatch(rodar(BOLETIM, { source: 'startup', cwd: raiz }, env), /SEGURANÇA/);
+  // Subpasta do projeto (monorepo): a sessão abre nela, e o arquivo de permissões é dela.
+  const app = path.join(raiz, 'app');
+  escrever(path.join(app, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { allow: [`Bash(SUPABASE_ACCESS_TOKEN=${sbp} npx supabase db push)`, 'Bash(npm test)'] } }));
+  let t = rodar(BOLETIM, { source: 'startup', cwd: app }, env);
+  assert.match(t, /SEGURANÇA: o arquivo de permissões \.claude\/settings\.local\.json guarda o que parece ser uma chave de acesso do Supabase/);
+  assert.ok(!t.includes(sbp) && !t.includes(sbp.slice(-12)), 'a chave não aparece no boletim');
+  // Na retomada não repete; sem a chave no arquivo, some.
+  assert.doesNotMatch(rodar(BOLETIM, { source: 'resume', cwd: app }, env), /SEGURANÇA/);
+  escrever(path.join(app, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { allow: ['Bash(npm test)'] } }));
+  assert.doesNotMatch(rodar(BOLETIM, { source: 'startup', cwd: app }, env), /SEGURANÇA/);
+  // O arquivo do usuário (pasta do Claude Code) também é conferido, só nas regras salvas: a
+  // chave que o usuário guarda de propósito no bloco "env" não vira aviso.
+  escrever(path.join(claude, 'settings.json'), JSON.stringify({ env: { CHAVE: FALSAS.sbSecreta } }));
+  assert.doesNotMatch(rodar(BOLETIM, { source: 'startup', cwd: raiz }, env), /SEGURANÇA/);
+  escrever(path.join(claude, 'settings.json'), JSON.stringify({ env: { CHAVE: 'x' }, permissions: { ask: [`Bash(curl -H "apikey: ${FALSAS.sbSecreta}" *)`] } }));
+  t = rodar(BOLETIM, { source: 'startup', cwd: raiz }, env);
+  assert.match(t, /SEGURANÇA: o arquivo de permissões da sua pasta do Claude Code \(settings\.json\)/);
+  assert.ok(!t.includes(FALSAS.sbSecreta.slice(-12)));
+  assert.deepEqual(permissoesComSegredo([raiz], claude).map((a) => a.tipo), ['chave secreta do Supabase (sb_secret_)']);
+  assert.deepEqual(permissoesComSegredo([raiz], tmp('casa-limpa')), []);
+  // Arquivo quebrado ou sem regras: calado.
+  escrever(path.join(claude, 'settings.json'), '{quebrado');
+  assert.deepEqual(permissoesComSegredo([raiz], claude), []);
+});
+
 test('pedido: o OK para consultar o banco', async () => {
   const { flagsDoPedido } = await import(new URL('../hooks/equipe-eventos.mjs', import.meta.url).href);
   for (const t of ['pode rodar a consulta', 'Sim', 'ok', 'rode o select de tamanhos', 'autorizo a query']) assert.equal(flagsDoPedido(t).consultar, true, t);

@@ -121,6 +121,15 @@ function cenario() {
   return { claude, sid };
 }
 
+test('medidor: preço do Fable 5.2 (US$ 8 e 40) e dos Fable anteriores (US$ 10 e 50)', async () => {
+  const { custo } = await import(pathToFileURL(MEDIR).href);
+  const u = { input_tokens: 1e6, output_tokens: 1e6, cache_read_input_tokens: 1e6 };
+  const perto = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
+  for (const m of ['claude-fable-5-2', 'claude-fable-5-2-20261109', 'claude-mythos-5-2', 'fable']) perto(custo(m, u), 48.2);
+  for (const m of ['claude-fable-5-1', 'claude-fable-5', 'claude-fable-5-1-20261001', 'claude-fable-5-1[1m]']) perto(custo(m, u), 60.25);
+  perto(custo('claude-opus-5-5', u), 24.2);
+});
+
 test('medidor: mapa antes da primeira leitura de código, por tipo de agente', () => {
   const { claude } = cenario();
   const r = JSON.parse(medir(claude, '--json'));
@@ -169,6 +178,29 @@ test('medidor: seção das travas só com as linhas do período', () => {
   assert.match(t, /Entregas sem verificação: 1\. Mudanças concluídas sem chamar o revisor depois da cobrança: 1\./);
   assert.match(t, /pre 150 ms em média, p95 350 ms, pior 350 ms \(3x\)/);
   assert.doesNotMatch(t, /9\.000 ms|9000/);
+});
+
+test('medidor: erros das consultas ao mapa, com as mensagens mais comuns do período', async () => {
+  const { claude } = cenario();
+  const diario = path.join(claude, 'equipe-diario');
+  const k = new Date().toISOString().slice(0, 7);
+  const linha = (quando, ferramenta, msg) => [quando, ferramenta, 'Explore', msg].join('\t');
+  escrever(path.join(diario, `mapa-erros-${k}.log`), [
+    linha(new Date(Date.now() - 3600000).toISOString(), 'search_graph', 'MCP error -32000: project not found at <caminho>'),
+    linha(new Date(Date.now() - 1800000).toISOString(), 'search_graph', 'MCP error -32000: project not found at <caminho>'),
+    linha(new Date().toISOString(), 'index_status', 'request timed out after 30000 ms'),
+    linha(new Date(Date.now() - 60 * 86400000).toISOString(), 'search_code', 'erro velho, fora do período'),
+    'linha quebrada',
+  ].join('\n') + '\n');
+  const r = JSON.parse(medir(claude, '--json'));
+  assert.equal(r.travas.errosDoMapa.total, 3);
+  assert.deepEqual(r.travas.errosDoMapa.comuns[0], { texto: 'search_graph: MCP error -#: project not found at <caminho>', vezes: 2 });
+  const t = medir(claude);
+  assert.match(t, /Erros nas consultas ao mapa: 3\. Mais comuns: "search_graph: MCP error -#: project not found at <caminho>" \(2x\); "index_status: request timed out after # ms" \(1x\)/);
+  assert.doesNotMatch(t, /erro velho/);
+  // Sem o arquivo, a linha não aparece.
+  fs.rmSync(path.join(diario, `mapa-erros-${k}.log`));
+  assert.doesNotMatch(medir(claude), /Erros nas consultas ao mapa/);
 });
 
 test('medidor: com filtro de projeto, só as travas das sessões medidas', () => {

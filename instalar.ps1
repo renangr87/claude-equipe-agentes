@@ -27,7 +27,9 @@
      inicio de cada sessao e contexto automatico para o Explore, o verificador e o
      revisor. Copia as skills /retro-equipe e /objetivo e o medidor das sessoes, e grava a versao
      instalada em <Destino>\equipe-versao.json. So ficam de fora com -SemHooks ou
-     -SemBloqueios
+     -SemBloqueios. Junto com os hooks, grava env.BASH_MAX_TIMEOUT_MS (60 minutos) no
+     settings.json, se voce nao definiu o seu: e o tempo que um comando de terminal pode
+     pedir em primeiro plano, para a suite de testes demorada terminar na vez do verificador
   11. Com -ModeloMestre: grava o modelo da sessao principal ("model") no settings.json
   12. No fim, com os hooks instalados, roda o diagnostico da instalacao
      (hooks\equipe-diagnostico.mjs) e mostra o que estiver faltando
@@ -113,7 +115,11 @@
 
 .PARAMETER ModeloMestre
   Modelo da sessao principal (o mestre), gravado como "model" no settings.json:
-  opusplan, opus ou sonnet. Sem esta opcao, o "model" do settings.json nao e tocado.
+  opusplan, opus, sonnet ou fable. Sem esta opcao, o "model" do settings.json nao e tocado.
+  O fable custa o dobro do opus e, conforme o plano, e cobrado em creditos de uso a parte: o
+  recomendado para o dia a dia continua sendo o opus. Com fable, o instalador tambem fixa o
+  apelido no Fable mais novo que a equipe conhece (env.ANTHROPIC_DEFAULT_FABLE_MODEL), se voce
+  nao definiu o seu.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\instalar.ps1
@@ -144,7 +150,7 @@ param(
     [string]$Memoria = '',
     [switch]$SemAviso,
     [switch]$SemAutoIndex,
-    [ValidateSet('opusplan', 'opus', 'sonnet')]
+    [ValidateSet('opusplan', 'opus', 'sonnet', 'fable')]
     [string]$ModeloMestre
 )
 
@@ -454,6 +460,47 @@ function Ler-Servidor([string]$nome) {
 
 # ---------- Hooks, retrospectiva e versao instalada ----------
 
+# Grava uma variavel no bloco "env" do settings.json, so quando o usuario nao definiu a dele.
+# Devolve $true se gravou.
+function Set-VariavelDoClaude([string]$arquivoDestino, [string]$nome, [string]$valor, [string]$rotulo) {
+    $atual = New-Object PSObject
+    if (Test-Path -LiteralPath $arquivoDestino) {
+        $texto = Read-Texto $arquivoDestino
+        if ($texto.Trim().Length -gt 0) { $atual = $texto | ConvertFrom-Json }
+    }
+    $amb = $null
+    if ($atual.PSObject.Properties['env']) { $amb = $atual.env }
+    if ($null -ne $amb -and $amb -isnot [System.Management.Automation.PSCustomObject]) {
+        Write-Host "  ${rotulo}: o ""env"" do settings.json nao e um objeto, mantido como esta."
+        return $false
+    }
+    if ($null -ne $amb -and $amb.PSObject.Properties[$nome]) {
+        Write-Host "  $rotulo ja definido ($($amb.$nome)), mantido."
+        return $false
+    }
+    $bak = "$arquivoDestino.bak-$carimbo"
+    if ($settingsExistia -and (Test-Path -LiteralPath $arquivoDestino) -and -not (Test-Path -LiteralPath $bak)) {
+        Copy-Item -LiteralPath $arquivoDestino -Destination $bak
+        Write-Host "  copia de seguranca: $bak"
+    }
+    if ($null -eq $amb) {
+        $amb = New-Object PSObject
+        if ($atual.PSObject.Properties['env']) { $atual.env = $amb } else { $atual | Add-Member -NotePropertyName 'env' -NotePropertyValue $amb }
+    }
+    $amb | Add-Member -NotePropertyName $nome -NotePropertyValue $valor
+    [System.IO.File]::WriteAllText($arquivoDestino, ($atual | ConvertTo-Json -Depth 32) + "`n", $utf8)
+    return $true
+}
+
+# Tempo limite que um comando de terminal pode pedir (env.BASH_MAX_TIMEOUT_MS no settings.json).
+# O padrao do Claude Code e 10 minutos: a suite que passa disso vai para segundo plano, e a
+# trava da prova nao ve o resultado. Grava 60 minutos so quando o usuario nao definiu o seu.
+function Set-TempoDoTerminal([string]$arquivoDestino) {
+    if (Set-VariavelDoClaude $arquivoDestino 'BASH_MAX_TIMEOUT_MS' '3600000' 'tempo do terminal (ms)') {
+        Write-Host "  tempo do terminal: um comando pode pedir ate 60 minutos em primeiro plano (BASH_MAX_TIMEOUT_MS)."
+    }
+}
+
 # Hook da equipe: o comando ou um argumento aponta para um dos scripts que a equipe
 # registra (ou registrava) no settings.json. Os antigos continuam na lista para sair na
 # reinstalacao (por exemplo, as travas sql, banco e segredos, que agora rodam dentro do
@@ -592,9 +639,13 @@ if ($SemBloqueios) {
 } else {
     Write-Host "Hooks:"
     Merge-Hooks (Join-Path (Join-Path $origem 'settings') 'hooks.json') (Join-Path $Destino 'settings.json') $nodeEquipe
+    Set-TempoDoTerminal (Join-Path $Destino 'settings.json')
 }
 
 # ---------- Modelo do mestre ----------
+
+# O Fable mais novo que a equipe conhece (docs/modelos.md).
+$FableDaEquipe = 'claude-fable-5-2'
 
 # Grava "model" no settings.json so com -ModeloMestre; sem a opcao, nunca toca no modelo.
 function Set-ModeloMestre([string]$modelo, [string]$arquivoDestino) {
@@ -624,6 +675,14 @@ if ($ModeloMestre) {
     } else {
         Write-Host "Modelo do mestre:"
         Set-ModeloMestre $ModeloMestre (Join-Path $Destino 'settings.json')
+        if ($ModeloMestre -eq 'fable') {
+            # Sem a variavel, o apelido "fable" do Claude Code pode apontar para um Fable anterior, mais caro.
+            if (Set-VariavelDoClaude (Join-Path $Destino 'settings.json') 'ANTHROPIC_DEFAULT_FABLE_MODEL' $FableDaEquipe 'modelo do apelido fable') {
+                Write-Host "  apelido fable fixado em $FableDaEquipe (ANTHROPIC_DEFAULT_FABLE_MODEL)."
+            }
+            Write-Host "  ATENCAO: o fable custa o dobro do opus por token e, conforme o plano, e cobrado em creditos de uso a parte."
+            Write-Host "  Para o dia a dia, o recomendado e o opus. Veja docs/modelos.md antes de manter."
+        }
     }
 }
 

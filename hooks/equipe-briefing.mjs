@@ -12,7 +12,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { anotacoes, anotar, chaveDaChamada, desligada, ehCodigo, fatosRapidos, git, lerEstado, normalizar, tipoDoAgente } from './equipe-comum.mjs';
+import { anotacoes, anotar, chaveDaChamada, desligada, ehCodigo, fatosRapidos, git, gravarEstado, lerEstado, normalizar, tipoDoAgente } from './equipe-comum.mjs';
 
 const MIN_EXPLORE = 60;
 
@@ -125,15 +125,41 @@ export function faltas(tipo, texto, { comandos = null, cwd = process.cwd(), raiz
 
 // Modelo do agente genérico: sem "model" na chamada, ele herda o do mestre (opus), e foi
 // assim que ele chegou a 11% do custo de uma semana. Passa a rodar em sonnet; opus só quando
-// o mestre pede de propósito (model: opus na chamada). Devolve { atualizar, registro } ou null.
+// o mestre pede de propósito (model: opus na chamada). O esforço vai junto, em alto: sem ele,
+// o agente herda o da sessão (médio), e o sonnet em médio rende bem menos que em alto
+// (docs/modelos.md). Devolve { atualizar, registro } ou null.
+const ehGenerico = (ti) => { const t = String((ti || {}).subagent_type || ''); return t === 'general-purpose' || t === ''; };
+const SEM_ESFORCO = ['equipe', 'sem-esforco'];
+// O arquivo do estado sai na limpeza de 3 dias: depois disso a equipe tenta de novo.
+const VALIDADE_SEM_ESFORCO = 3 * 86400000;
 export function modeloDoGenerico(entrada) {
   if (!/^(Agent|Task)$/.test(String(entrada.tool_name || ''))) return null;
   if (tipoDoAgente(entrada) !== 'mestre' || desligada('modelo')) return null;
   const ti = entrada.tool_input || {};
-  const tipo = String(ti.subagent_type || '');
-  if (tipo !== 'general-purpose' && tipo !== '') return null;
-  if (ti.model) return null;
-  return { atualizar: { model: 'sonnet' }, registro: 'sonnet' };
+  if (!ehGenerico(ti)) return null;
+  const sem = lerEstado(...SEM_ESFORCO);
+  const recusado = sem && typeof sem.em === 'number' && Date.now() - sem.em < VALIDADE_SEM_ESFORCO;
+  const comEsforco = !ti.effort && !recusado;
+  // Modelo pedido de propósito: fica. Só o sonnet sem esforço ganha o alto, pelo mesmo motivo.
+  if (ti.model) return comEsforco && /sonnet/i.test(String(ti.model)) ? { atualizar: { effort: 'high' }, registro: 'esforco' } : null;
+  const atualizar = { model: 'sonnet' };
+  if (comEsforco) atualizar.effort = 'high';
+  return { atualizar, registro: 'sonnet' };
+}
+
+// A chamada do agente genérico falhou, e o erro diz que o campo do esforço não é aceito (um
+// Claude Code antigo não o conhece): a equipe para de mandar o esforço por 3 dias, e a troca
+// de modelo segue. Esforço que o próprio mestre pediu errado não conta.
+const CAMPO_RECUSADO = /unrecognized|unknown|unexpected|not allowed|additional propert|invalid/i;
+export function falhaDoEsforco(entrada) {
+  if (!/^(Agent|Task)$/.test(String(entrada.tool_name || '')) || !ehGenerico(entrada.tool_input)) return false;
+  const pedido = (entrada.tool_input || {}).effort;
+  if (pedido && pedido !== 'high') return false;
+  const r = entrada.tool_response;
+  const texto = `${typeof entrada.error === 'string' ? entrada.error : ''}\n${typeof r === 'string' ? r : r ? JSON.stringify(r).slice(0, 4000) : ''}`;
+  if (!/\beffort\b/i.test(texto) || !CAMPO_RECUSADO.test(texto)) return false;
+  gravarEstado(...SEM_ESFORCO, { em: Date.now() });
+  return true;
 }
 
 // O pedido manda mudar código? (verbo de mudança e algo de código, sem "só leitura")

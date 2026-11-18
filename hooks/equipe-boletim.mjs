@@ -13,6 +13,7 @@ import path from 'node:path';
 import { anotar, caminhoReal, fatosDoProjeto, lerEntrada, lerEstado, lerJson, lerObjetivo, lerTexto, normalizar, pastaDiario, saidaContexto, sessoesDesde, testeDeTrava, versaoDaEquipe } from './equipe-comum.mjs';
 import { acharMapa, projetoIndexado, projetosDoMapa, resumoRapido, rodarMapa } from './equipe-diagnostico.mjs';
 import { CONEXAO_LEITURA, leituraDeclarada } from './equipe-sql.mjs';
+import { permissoesComSegredo } from './equipe-segredos.mjs';
 
 const DIAS_RETRO = 7;
 const SESSOES_RETRO = 10;
@@ -26,6 +27,7 @@ export function boletim(entrada) {
   continuidade(fatos.raiz, origem, l, entrada);
   escopo(fatos.raiz, l);
   if (origem === 'startup') avisos(l);
+  if (origem === 'startup') segredosSalvos([entrada.cwd, fatos.raiz], l);
   if (!l.length) return '';
   return ['Boletim da equipe (hook de início de sessão; dados lidos agora do projeto):', ...l].join('\n');
 }
@@ -145,6 +147,18 @@ function escopo(raiz, l) {
   const texto = lerTexto(arquivo);
   if (texto && texto.includes('FORA DO ESCOPO')) {
     l.push('- .revisao/escopo.md (de menos de 1 dia) marca mudança FORA DO ESCOPO: leia antes do commit e resolva com o usuário o que fica.');
+  }
+}
+
+// Chave secreta gravada num arquivo de permissões do Claude Code (regra "permitir sempre" de
+// um comando que levava a chave). Diz o arquivo e o tipo, nunca a chave.
+function segredosSalvos(pastas, l) {
+  let achados = [];
+  try { achados = permissoesComSegredo(pastas.filter(Boolean)); } catch { achados = []; }
+  for (const a of achados.slice(0, 3)) {
+    const daPasta = pastas.filter(Boolean).map((p) => path.relative(p, a.arquivo)).find((r) => r && !r.startsWith('..') && !path.isAbsolute(r));
+    const onde = daPasta ? daPasta.replace(/\\/g, '/') : `da sua pasta do Claude Code (${path.basename(a.arquivo)})`;
+    l.push(`- SEGURANÇA: o arquivo de permissões ${onde} guarda o que parece ser uma ${a.tipo}, em texto puro (regra salva de um comando que levava a chave). Avise o usuário já na primeira resposta: trocar essa chave no painel do serviço e apagar a regra do arquivo. Não leia o arquivo inteiro nem repita a chave.`);
   }
 }
 
