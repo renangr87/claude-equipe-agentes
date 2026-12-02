@@ -694,16 +694,62 @@ export function lerObjetivo(texto) {
   return { status, motivo, pronto };
 }
 
+// Veredito do relatório de um revisor: 'aprovado', 'aprovado com ressalvas', 'reprovado' ou
+// 'sem veredito'. Um falso "aprovado" faz uma mudança reprovada contar como revisada, então a
+// leitura é estrita para aprovar e larga para reprovar. Vale a primeira linha "Veredito" que
+// traz um resultado:
+//   - entre "Veredito" e o resultado cabem "final", pontuação, negrito, emoji e quebra de
+//     linha, mas não outra palavra, nem caixa de marcar ([ ]), citação (>), riscado (~) ou
+//     pergunta (?);
+//   - "não aprovado", "não aprovo", "rejeitado" e "reprovar" são reprovação; "aprovada" vale
+//     como "aprovado", mas "aprovadas" (contagem) não; "sem veredito" vale como escrito;
+//   - a aprovação não conta quando vem com pergunta, com condição ("se", "só depois",
+//     "desde que", "condicionado"), com outra opção logo depois na mesma linha ("aprovado ou
+//     reprovado", "aprovada a parte A; reprovada a B"), como item de uma lista de opções, ou
+//     quando o relatório traz depois outra linha "Veredito" que reprova;
+//   - reprovação antiga citada no meio de uma frase ("os achados da rodada reprovada foram
+//     corrigidos") não tira a aprovação.
+const ENTRE = String.raw`[^\p{L}\p{N}\[\]>~?]{0,12}`;
+const NEGA = String.raw`n[ãa]o[\s*_-]+aprov(?:ad[oa]|o|ar)|reprovad[oa]|rejeitad[oa]|reprovar`;
+const APROVA = String.raw`aprovad[oa]\s+com\s+ressalvas|aprovad[oa]`;
+const FIM_DE_PALAVRA = String.raw`(?![\p{L}\p{N}])`;
+const VEREDITO = new RegExp(String.raw`veredito(?:\s+final)?(${ENTRE})(sem\s+veredito|${NEGA}|${APROVA})${FIM_DE_PALAVRA}`, 'giu');
+const E_NEGA = new RegExp(String.raw`^(?:${NEGA})${FIM_DE_PALAVRA}`, 'iu');
+// Uma reprovação no começo de uma oração: depois de vírgula, ponto e vírgula, dois-pontos,
+// barra, parêntese, travessão, "ou", "e", "mas".
+const OUTRA_OPCAO = new RegExp(String.raw`(?:^|[,;:/|(–—-]|(?<![\p{L}\p{N}])(?:ou|e|mas))[\s*_\x60~]*(?:${NEGA})${FIM_DE_PALAVRA}`, 'iu');
+const CONDICAO = /^[\s*_\x60(,–—-]*(?:se|só|so|somente|apenas|desde\s+que|contanto\s+que|condicionad[oa]|caso|quando|após|apos|depois)(?![\p{L}\p{N}])/iu;
+const ITEM_COM_VEREDITO = new RegExp(String.raw`^\s*(?:[-*+]|\d+[.)])?\s*(?:\[[ xX]?\])?[\s*_\x60~]*(?:${NEGA}|${APROVA})${FIM_DE_PALAVRA}`, 'iu');
+export function vereditoDoRevisor(texto) {
+  const t = String(texto || '');
+  const achados = [...t.matchAll(VEREDITO)];
+  for (let i = 0; i < achados.length; i++) {
+    const m = achados[i];
+    const v = m[2].toLowerCase();
+    if (/^sem\s/.test(v)) return 'sem veredito';
+    if (E_NEGA.test(v)) return 'reprovado';
+    const depois = t.slice(m.index + m[0].length);
+    // "APROVADO?" é pergunta: segue para a próxima linha "Veredito", se houver.
+    if (/^[*_\x60\s!]*\?/.test(depois)) continue;
+    const linhas = depois.split('\n');
+    if (CONDICAO.test(linhas[0]) || OUTRA_OPCAO.test(linhas[0])) return 'sem veredito';
+    // O resultado veio em outra linha (título, lista): se um dos itens seguintes começa por
+    // outro resultado, é a lista de opções, não o veredito.
+    if (/\n/.test(m[1]) && linhas.slice(1).filter((l) => l.trim()).slice(0, 6).some((l) => ITEM_COM_VEREDITO.test(l))) return 'sem veredito';
+    // Outra linha "Veredito", mais adiante, que reprova: o relatório se contradiz.
+    if (achados.slice(i + 1).some((x) => E_NEGA.test(x[2]))) return 'sem veredito';
+    return /ressalvas/.test(v) ? 'aprovado com ressalvas' : 'aprovado';
+  }
+  return 'sem veredito';
+}
+
 // Status do relatório de um subagente, pela palavra de status (o medidor e a trava de
 // convergência leem do mesmo jeito). Relatório sem resultado nunca conta como sucesso.
 export function statusDoRelatorio(tipo, texto) {
   const t = texto || '';
   // Sem relatório não há status: nunca contar como "passou".
   if (!t.trim()) return tipo === 'revisor' ? 'sem veredito' : tipo === 'implementador' || tipo === 'verificador' ? 'sem status' : '';
-  if (tipo === 'revisor') {
-    const m = t.match(/veredito\W{0,6}(aprovado com ressalvas|aprovado|reprovado)/i);
-    return m ? m[1].toLowerCase() : 'sem veredito';
-  }
+  if (tipo === 'revisor') return vereditoDoRevisor(t);
   if (tipo === 'implementador') {
     const m = t.match(/status\W{0,6}(feito com ressalvas|feito|parcial|bloqueado|precisa de contexto)/i);
     return m ? m[1].toLowerCase() : 'sem status';

@@ -96,7 +96,7 @@ export function decidirMapa(entrada) {
     }
     anotar(chave, 'mapa-barrou');
     return {
-      ...negar(`Trava da equipe: o mapa ainda não foi consultado nesta chamada. Rode index_status e depois ${tipo === 'revisor' ? 'detect_changes ou trace_path' : 'search_graph ou search_code'} antes de ler código. Se as ferramentas do mapa não existirem nesta sessão, repita esta leitura: ela passa e fica registrada; diga isso no relatório.`),
+      ...negar(`Trava da equipe: o mapa ainda não foi consultado nesta chamada. Rode index_status e depois ${tipo === 'revisor' ? 'detect_changes (trace_path só com nome de função ou método)' : 'search_graph ou search_code'} antes de ler código. Se as ferramentas do mapa não existirem nesta sessão, repita esta leitura: ela passa e fica registrada; diga isso no relatório.`),
       registro: 'barrou',
     };
   }
@@ -106,7 +106,7 @@ export function decidirMapa(entrada) {
     ...negar([
       `Trava da equipe: neste projeto (${f.codigo} arquivos de código${f.modulos.length > 1 ? `, ${f.modulos.length} módulos` : ''}) a busca no código começa pelo mapa.`,
       `Ordem: index_status; se o índice faltar ou estiver velho, index_repository em ${f.raiz};`,
-      revisor ? 'depois detect_changes e trace_path para achar quem depende do que mudou;' : 'depois search_graph ou search_code para achar o ponto;',
+      revisor ? 'depois detect_changes para achar quem depende do que mudou (trace_path só com nome de função ou método; outro nome, ache antes com search_graph);' : 'depois search_graph ou search_code para achar o ponto;',
       'e só então leia o trecho que o mapa apontou (Read com offset e limit).',
       revisor ? 'O diff em .revisao/, os arquivos da própria mudança e o que não é código (md, json, yaml) não passam por esta trava.' : 'O diff em .revisao/ e arquivos que não são código (md, json, yaml) não passam por esta trava.',
       'Se a consulta ao mapa der erro, repita esta leitura: ela passa e fica registrada como fuga do mapa; diga isso no relatório.',
@@ -126,6 +126,18 @@ function daMudanca(entrada) {
     if (rels.has(rel)) return true;
   }
   return false;
+}
+
+// O mapa respondeu que o nome pedido não existe (por exemplo trace_path com o nome de uma
+// variável ou de um provider, que não é função). O mapa funciona: é uma consulta feita, não
+// uma falha. Projeto sem índice ("project not found") continua sendo falha.
+const NAO_ACHOU = /\b(function|method|class|entity)[ _-]?(name )?not[ _-]?found\b/i;
+const FALHA_DE_VERDADE = /\bproject[ _-]?not[ _-]?found\b|\bno project\b|\b(not|been) indexed\b|\bindex_repository\b/i;
+export function mapaNaoAchou(entrada) {
+  if (!CONSULTAS.test(String(entrada.tool_name || ''))) return false;
+  const r = entrada.tool_response;
+  const texto = `${typeof entrada.error === 'string' ? entrada.error : ''}\n${typeof r === 'string' ? r : r ? JSON.stringify(r).slice(0, 2000) : ''}`;
+  return NAO_ACHOU.test(texto) && !FALHA_DE_VERDADE.test(texto);
 }
 
 // A consulta ao mapa deu erro (PostToolUseFailure, pelo equipe-pos.mjs).

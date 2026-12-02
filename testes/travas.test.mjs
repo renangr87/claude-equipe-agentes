@@ -910,6 +910,123 @@ test('briefing do revisor: diff velho, diff que não cobre a mudança e área se
   assert.ok(registro(claude).some((l) => l[1] === 'revisor' && l[2] === 'valvula'));
 });
 
+test('mapa: "nome não encontrado" é resposta do mapa (consulta feita); projeto sem índice é falha', async () => {
+  const { claude, env } = ambiente();
+  const raiz = projeto({ mapa: true });
+  const arq = path.join(raiz, 'lib', 'a1.dart');
+  const ler = (id) => rodar(PRE, { session_id: 'sn', agent_id: id, agent_type: 'revisor', cwd: raiz, tool_name: 'Read', tool_input: { file_path: arq } }, env);
+  const falhou = (id, ferramenta, error) => rodar(POS, { hook_event_name: 'PostToolUseFailure', session_id: 'sn', agent_id: id, agent_type: 'revisor', cwd: raiz, tool_name: `mcp__codebase-memory__${ferramenta}`, tool_input: {}, error }, env);
+  // trace_path com nome que não é função: o mapa respondeu. A leitura seguinte passa sem
+  // ser barrada, e o registro é de consulta, não de falha nem de fuga.
+  falhou('n1', 'trace_path', '{"error":"function not found","function_name":"algumNome","hint":"Use search_graph(name_pattern=...) to find the name"}');
+  assert.equal(ler('n1'), null);
+  let reg = registro(claude).filter((l) => l[1] === 'mapa').map((l) => l[2]);
+  assert.deepEqual(reg, ['consultou']);
+  // Barrada antes: a consulta que não achou o nome libera a leitura seguinte, sem fuga.
+  assert.equal(ler('n4').hookSpecificOutput.permissionDecision, 'deny');
+  falhou('n4', 'trace_path', '{"error":"function not found","function_name":"outroNome"}');
+  assert.equal(ler('n4'), null);
+  assert.deepEqual(registro(claude).filter((l) => l[1] === 'mapa').map((l) => l[2]), ['consultou', 'barrou', 'consultou']);
+  fs.rmSync(path.join(claude, 'equipe-diario'), { recursive: true, force: true });
+  // Projeto sem índice é falha, mesmo que a mensagem fale em "function not found". A primeira
+  // leitura é barrada e a segunda passa como fuga.
+  falhou('n2', 'search_graph', 'function not found: the project has not been indexed; run index_repository');
+  assert.equal(ler('n2').hookSpecificOutput.permissionDecision, 'deny');
+  assert.equal(ler('n2'), null);
+  reg = registro(claude).filter((l) => l[1] === 'mapa').map((l) => l[2]);
+  assert.deepEqual(reg, ['falhou', 'barrou', 'fuga']);
+  // Programa fora do ar ou erro de sintaxe não é "nome não encontrado".
+  const { mapaNaoAchou } = await import(new URL('../hooks/equipe-mapa.mjs', import.meta.url).href);
+  const nao = (tool, error) => mapaNaoAchou({ tool_name: `mcp__codebase-memory__${tool}`, error });
+  for (const e of ['Error: node not found in PATH', 'dyld[123]: Symbol not found: _foo', 'Cypher syntax error near MATCH; no matches found', 'No nodes found. Has the repository been indexed? Run index_repository first.', 'Error: name not found - no project loaded']) assert.equal(nao('trace_path', e), false, e);
+  assert.equal(nao('trace_path', '{"error":"function not found","function_name":"x"}'), true);
+  // index_status não é consulta: "not found" nele não conta.
+  assert.equal(nao('index_status', 'function not found'), false);
+  falhou('n3', 'trace_path', '{"error":"function not found","function_name":"x"}');
+  // O erro continua indo para o diário, para a retrospectiva mostrar o uso errado.
+  const diario = path.join(claude, 'equipe-diario');
+  const erros = fs.readdirSync(diario).filter((n) => /^mapa-erros-/.test(n)).map((n) => fs.readFileSync(path.join(diario, n), 'utf8')).join('');
+  assert.match(erros, /\ttrace_path\trevisor\t.*function not found/);
+});
+
+test('revisor: o veredito é lido com negrito, emoji, "final" e "não aprovado"; sem ele, não conta', async () => {
+  const { statusDoRelatorio } = await import(new URL('../hooks/equipe-comum.mjs', import.meta.url).href);
+  const v = (texto) => statusDoRelatorio('revisor', texto);
+  for (const [texto, esperado] of [
+    ['**Veredito**: APROVADO', 'aprovado'],
+    ['- **Veredito**: APROVADO COM RESSALVAS\n- Achados: nenhum', 'aprovado com ressalvas'],
+    ['Veredito: **REPROVADO**', 'reprovado'],
+    ['## Veredito\n\n**APROVADO COM RESSALVAS**', 'aprovado com ressalvas'],
+    ['**Veredito:** \u{1F7E2} **APROVADO**', 'aprovado'],
+    ['**Veredito final:** \u{1F534} REPROVADO', 'reprovado'],
+    ['Veredito \u2014 \u274C **Reprovado**', 'reprovado'],
+    ['Veredito: NÃO APROVADO', 'reprovado'],
+    ['Veredito: nao aprovada', 'reprovado'],
+    ['Veredito: aprovada com ressalvas', 'aprovado com ressalvas'],
+    ['| Veredito | APROVADO |', 'aprovado'],
+    ['Veredito: sem veredito (bloqueio: faltou o diff)', 'sem veredito'],
+    ['Veredito: a mudança não pode ser aprovada', 'sem veredito'],
+    ['Veredito: seria aprovado se o teste passasse', 'sem veredito'],
+    ['Revisei tudo e está aprovado.', 'sem veredito'],
+    ['', 'sem veredito'],
+    // Nada disto é aprovação: lista de marcar, citação, riscado, pergunta, as opções do
+    // formato copiadas, aprovação parcial, contagem.
+    ['Veredito:\n- [ ] APROVADO\n- [ ] APROVADO COM RESSALVAS\n- [x] REPROVADO', 'sem veredito'],
+    ['**Veredito**:\n\n- [ ] APROVADO\n- [x] REPROVADO', 'sem veredito'],
+    ['## Veredito\n\n- [ ] Aprovado\n- [x] Reprovado', 'sem veredito'],
+    ['Veredito:\n- APROVADO\n- APROVADO COM RESSALVAS\n- REPROVADO (este)', 'sem veredito'],
+    ['Veredito:\n\n> **APROVADO?** Não. Reprovado.', 'sem veredito'],
+    ['Veredito: APROVADO? Não.', 'sem veredito'],
+    ['Veredito: \u26A0\uFE0F ~~APROVADO~~ REPROVADO', 'sem veredito'],
+    ['**Veredito**: APROVADO, APROVADO COM RESSALVAS ou REPROVADO.', 'sem veredito'],
+    ['Veredito: aprovada a parte A; reprovada a parte B', 'sem veredito'],
+    ['Veredito: aprovadas 2 de 3 mudanças; a terceira reprovada', 'sem veredito'],
+    ['**Veredito**: sem veredito\n\n> APROVADO', 'sem veredito'],
+    ['Veredito: sem veredito \u2014 aprovado só depois do diff', 'sem veredito'],
+    // Reprovação escrita de outro jeito continua reprovação.
+    ['Veredito: REPROVADO. Depois de corrigir o item 1, pode ser aprovado.', 'reprovado'],
+    ['Veredito: **Não** aprovado', 'reprovado'],
+    ['Veredito: NÃO-APROVADO', 'reprovado'],
+    ['Veredito: REJEITADO', 'reprovado'],
+    ['Veredito: reprovar', 'reprovado'],
+    ['Veredito: BLOQUEADO', 'sem veredito'],
+    ['Veredito:\n- APROVADO\n\n- APROVADO COM RESSALVAS\n\n- REPROVADO', 'sem veredito'],
+    ['Veredito: APROVADO se os testes passarem', 'sem veredito'],
+    ['Veredito: APROVADO (condicionado à correção do achado crítico)', 'sem veredito'],
+    ['Veredito: APROVADO só depois de corrigir o achado 1; hoje não aprovo', 'sem veredito'],
+    ['Veredito: APROVADO, desde que o teste novo passe', 'sem veredito'],
+    ['Veredito: APROVADO!? Não.', 'sem veredito'],
+    ['Veredito: APROVADO. Não: REPROVADO', 'sem veredito'],
+    ['Veredito: APROVADO\nachados\nmudo de ideia: **Veredito**: REPROVADO', 'sem veredito'],
+    ['Veredito: hoje não aprovo', 'sem veredito'],
+    ['Veredito: não aprovo', 'reprovado'],
+    // A reprovação escrita antes vale, mesmo que o texto cite "sem veredito" depois.
+    ['- **Veredito**: REPROVADO\n- Achados: crítico (em outro caso seria "Veredito: sem veredito")', 'reprovado'],
+    // Reprovação antiga citada no meio da frase não tira a aprovação (segunda rodada).
+    ['- **Veredito**: APROVADO \u2014 os 2 achados da rodada reprovada foram corrigidos\n- **Faz o que o briefing pede?** sim', 'aprovado'],
+    ['- **Veredito**: APROVADO COM RESSALVAS (a versão anterior foi reprovada)', 'aprovado com ressalvas'],
+    ['**Veredito**:\nAPROVADO\n- Achados: nenhum; o teste rejeitado na rodada anterior foi refeito', 'aprovado'],
+    ['Veredito: APROVADO. Se quiser, renomeie a função depois.', 'aprovado'],
+    ['Veredito: APROVADO\n\nSe o tempo permitir, vale um teste a mais.', 'aprovado'],
+    // Aprovação com o resto do relatório depois continua valendo.
+    ['- **Veredito**: APROVADO\n- **Faz o que o briefing pede?** sim\n- **Achados**: nenhum\n- **Observações**: um teste antigo já estava reprovado antes da mudança', 'aprovado'],
+    ['## Veredito\n\nAPROVADO COM RESSALVAS\n\n## Achados\n\n- médio, 85, `a.dart:10`', 'aprovado com ressalvas'],
+  ]) assert.equal(v(texto), esperado, texto);
+});
+
+test('revisor de plugin: relatório fora do formato que reprova não conta como aprovação', () => {
+  const { claude, env } = ambiente();
+  const raiz = projeto({ mapa: false });
+  const fim = (relatorio) => {
+    rodar(EVENTOS, { hook_event_name: 'SubagentStop', session_id: 'spl', agent_id: 'rv1', agent_type: 'code-reviewer', cwd: raiz, last_assistant_message: relatorio }, env);
+    return registro(claude).filter((l) => l[1] === 'revisao').map((l) => l[2]).pop();
+  };
+  assert.equal(fim('## Veredito\n\n- [ ] Aprovado\n- [x] Reprovado'), 'reprovou');
+  assert.equal(fim('Veredito: aprovada a parte A; reprovada a parte B'), 'reprovou');
+  // Aprovação de segunda rodada, que cita a reprovação antiga, continua aprovação.
+  assert.equal(fim('**Veredito**: APROVADO \u2014 os achados da rodada reprovada foram corrigidos'), 'aprovou');
+});
+
 test('mapa: o resumo do erro troca caminhos e nomes de projeto, e corta o texto', async () => {
   const { resumoDoErro } = await import(new URL('../hooks/equipe-mapa.mjs', import.meta.url).href);
   const r = (error) => resumoDoErro({ error });

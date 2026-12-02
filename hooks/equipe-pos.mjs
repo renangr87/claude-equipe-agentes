@@ -47,7 +47,10 @@ export function tratar(entrada) {
     // Consulta ao mapa que deu erro: o começo da mensagem vai para o diário (a retrospectiva
     // mostra a causa), e a trava do mapa deixa a leitura seguinte passar.
     if (/^mcp__codebase-memory__/.test(nome) && mapa) tentar(() => mapa.registrarErroDoMapa(entrada));
-    if (/^mcp__codebase-memory__/.test(nome) && mapa && tentar(() => mapa.anotarFalhaDoMapa(entrada))) registrarTrava('mapa', 'falhou', 0, entrada);
+    // "Nome não encontrado" é resposta do mapa: vale como consulta feita, não como falha.
+    if (/^mcp__codebase-memory__/.test(nome) && mapa && tentar(() => mapa.mapaNaoAchou(entrada))) {
+      if (tentar(() => mapa.anotarConsulta(entrada))) registrarTrava('mapa', 'consultou', 0, entrada);
+    } else if (/^mcp__codebase-memory__/.test(nome) && mapa && tentar(() => mapa.anotarFalhaDoMapa(entrada))) registrarTrava('mapa', 'falhou', 0, entrada);
     // Read do mestre que falhou (arquivo grande demais, por exemplo): a conta da leitura volta.
     if (nome === 'Read' && mapa && tentar(() => mapa.devolverLeitura(entrada))) registrarTrava('orcamento', 'devolveu', 0, entrada);
     return null;

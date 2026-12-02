@@ -420,6 +420,32 @@ test('medidor: comandos barrados pelo modo Auto e leitura de código pelo termin
   assert.ok(!texto.includes(SEGREDO));
 });
 
+test('medidor: custo do mestre separado por modelo, quando a sessão usou mais de um', () => {
+  const claude = tmp('claude-modelos');
+  const pasta = path.join(claude, 'projects', '-app-modelos');
+  const t = (n) => new Date(agora - 20 * 60000 + n * 60000).toISOString();
+  const uso = { input_tokens: 1000000, output_tokens: 100000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+  const passo = (n, id, model) => linha({ type: 'assistant', uuid: `mo${id}`, timestamp: t(n), cwd: '/tmp/app-modelos', message: { id: `mm${id}`, model, usage: uso, content: [{ type: 'text', text: 'ok' }] } });
+  escrever(path.join(pasta, 's-modelos.jsonl'), [
+    linha({ type: 'user', uuid: 'mp', timestamp: t(0), cwd: '/tmp/app-modelos', message: { role: 'user', content: 'arrume' } }),
+    passo(1, 'a', 'claude-fable-5-2'),
+    passo(2, 'b', 'claude-fable-5-2'),
+    passo(3, 'c', 'claude-opus-5-5'),
+  ].join('\n') + '\n');
+  const r = JSON.parse(medir(claude, '--json', '--dias', '2'));
+  // Fable 5.2: 8 + 4 = 12 por passo; Opus 5.5: 4 + 2 = 6.
+  assert.ok(Math.abs(r.custo.mestrePorModelo['fable-5-2'] - 24) < 1e-6, JSON.stringify(r.custo.mestrePorModelo));
+  assert.ok(Math.abs(r.custo.mestrePorModelo['opus-5-5'] - 6) < 1e-6);
+  assert.ok(Math.abs(r.custo.mestre - 30) < 1e-6);
+  assert.match(medir(claude, '--dias', '2'), /Custo do mestre por modelo: fable-5-2 US\$ 24,00 \(80%\), opus-5-5 US\$ 6,00 \(20%\)\./);
+  // Com um modelo só, a linha não aparece.
+  escrever(path.join(pasta, 's-modelos.jsonl'), [
+    linha({ type: 'user', uuid: 'mp', timestamp: t(0), cwd: '/tmp/app-modelos', message: { role: 'user', content: 'arrume' } }),
+    passo(1, 'a', 'claude-opus-5-5'),
+  ].join('\n') + '\n');
+  assert.doesNotMatch(medir(claude, '--dias', '2'), /Custo do mestre por modelo/);
+});
+
 test('medidor: o revisor lendo arquivo do diff que recebeu não conta como leitura sem mapa', () => {
   const claude = tmp('claude-revdiff');
   const pasta = path.join(claude, 'projects', '-app-rev');

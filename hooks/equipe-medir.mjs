@@ -681,16 +681,18 @@ function naMudanca(doDiff, arquivo) {
 }
 
 function somarUso(msgs, filtro = () => true) {
-  const t = { entrada: 0, saida: 0, custo: 0, modelos: {}, passosAcima100k: 0, passos: 0 };
+  const t = { entrada: 0, saida: 0, custo: 0, modelos: {}, custoPorModelo: {}, passosAcima100k: 0, passos: 0 };
   for (const m of msgs.values()) {
     if (!filtro(m)) continue;
     const u = m.usage;
     t.entrada += entradaTotal(u);
     t.saida += u.output_tokens || 0;
-    t.custo += custo(m.modelo, u);
+    const c = custo(m.modelo, u);
+    t.custo += c;
     t.passos++;
     const nome = (m.modelo || 'desconhecido').replace(/^claude-/, '');
     t.modelos[nome] = (t.modelos[nome] || 0) + 1;
+    t.custoPorModelo[nome] = (t.custoPorModelo[nome] || 0) + c;
     if (/haiku/i.test(m.modelo) && entradaTotal(u) > 100000) t.passosAcima100k++;
   }
   return t;
@@ -797,6 +799,7 @@ export function medir({ dias = 7, projeto = '', raiz = '', diario = '' } = {}) {
         inicio: principal.primeiro, fim: principal.ultimo,
         mestre: {
           modelo: modeloPrincipal(mestre.modelos), entrada: mestre.entrada, saida: mestre.saida, custo: mestre.custo,
+          custoPorModelo: mestre.custoPorModelo,
           leituras: f.Read || 0, buscas: (f.Grep || 0) + (f.Glob || 0), edicoes: (f.Edit || 0) + (f.Write || 0) + (f.MultiEdit || 0),
           terminal: (f.Bash || 0) + (f.PowerShell || 0),
           leiturasPorPedido: leiturasPorPedido(principal.linhaDoTempo),
@@ -953,6 +956,8 @@ function resumir(sessoes, { dias, desdeMs, pastaProjetos, travas }) {
   const subidas = {};
   let estimado = false;
   let custoMestre = 0;
+  // Quanto do custo do mestre foi em cada modelo (a sessão pode trocar de modelo no meio).
+  const mestrePorModelo = {};
   let compactacoes = 0;
   let errosApi = 0;
   let recusas = 0;
@@ -985,6 +990,7 @@ function resumir(sessoes, { dias, desdeMs, pastaProjetos, travas }) {
   for (const s of sessoes) {
     for (const lado of ['mestre', 'agentes']) for (const [k, v] of Object.entries((s.gasto && s.gasto[lado]) || {})) somarEm(gasto[lado], k, v);
     custoMestre += s.mestre.custo;
+    for (const [m, c] of Object.entries(s.mestre.custoPorModelo || {})) mestrePorModelo[m] = (mestrePorModelo[m] || 0) + c;
     leiturasMestre += s.mestre.leituras;
     porPedido.push(...s.mestre.leiturasPorPedido);
     compactacoes += s.compactacoes;
@@ -1100,7 +1106,7 @@ function resumir(sessoes, { dias, desdeMs, pastaProjetos, travas }) {
     geradoEm: new Date().toISOString(),
     dias, desde: new Date(desdeMs).toISOString(), pastaProjetos,
     sessoes: sessoes.length,
-    custo: { total: custoTotal, mestre: custoMestre, agentes: custoAgentes, registradoPeloClaudeCode: sessoesComRegistro ? custoRegistrado : null, sessoesComRegistro },
+    custo: { total: custoTotal, mestre: custoMestre, mestrePorModelo, agentes: custoAgentes, registradoPeloClaudeCode: sessoesComRegistro ? custoRegistrado : null, sessoesComRegistro },
     mestre: { leituras: leiturasMestre, modelos: contar(sessoes.map((s) => s.mestre.modelo)), pedidos },
     progresso: { sessoesComCodigo: comCodigo.length, atualizaram: comCodigo.filter((s) => s.progresso).length },
     porTipo, projetos, bloqueios, aprovacoes, barrados, comandosBarrados, estimado, subidas,
@@ -1180,6 +1186,11 @@ export function texto(r) {
     out.push(`| ${tipo} | ${t.chamadas} | ${Object.keys(t.modelos).join(', ')} | ${mil(t.entrada)} | ${mil(t.saida)} | ${dinheiro(t.custo)} | ${pct((100 * t.custo) / total)} |`);
   }
   out.push(`| **total** | | | | | **${dinheiro(r.custo.total)}** | |`);
+  const porModelo = Object.entries(r.custo.mestrePorModelo || {}).filter(([, c]) => c > 0).sort((a, b) => b[1] - a[1]);
+  if (porModelo.length > 1) {
+    out.push('');
+    out.push(`Custo do mestre por modelo: ${porModelo.map(([m, c]) => `${m} ${dinheiro(c)} (${pct((100 * c) / (r.custo.mestre || 1))})`).join(', ')}.`);
+  }
   if (r.custo.registradoPeloClaudeCode !== null) {
     out.push('');
     out.push(`Custo registrado pelo próprio Claude Code nas ${r.custo.sessoesComRegistro} sessões que começaram no período: ${dinheiro(r.custo.registradoPeloClaudeCode)}.`);
