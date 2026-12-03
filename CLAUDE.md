@@ -11,14 +11,14 @@ Só o que é deste projeto. As regras de trabalho da equipe são globais e já e
   - `manual/`: o manual do mestre (orquestração), que o hook `equipe-manual.mjs` entrega só à sessão principal. A regra global em `rules/` carrega também no implementador: lá só entra o que vale para todos.
   - `hooks/`: guarda de terminal (PowerShell) e hooks e medidor da equipe (Node).
   - `settings/`: bloqueios, regras retiradas e registro dos hooks.
-  - `ferramentas/`: scripts que o instalador usa.
+  - `ferramentas/`: scripts que o instalador usa, e o desinstalador.
   - `testes/`: testes da guarda, do instalador, do servidor do Dart, dos hooks e do medidor.
 
 ## Comandos
 
 - Testar a guarda: `powershell -ExecutionPolicy Bypass -File .\testes\testar-guarda.ps1`
 - Testar o instalador: `powershell -ExecutionPolicy Bypass -File .\testes\testar-instalador.ps1`
-- Testar os hooks, as travas e o medidor: `node --test testes/equipe-node.test.mjs testes/travas.test.mjs testes/medidor-travas.test.mjs testes/diagnostico.test.mjs testes/comportamento.test.mjs`
+- Testar os hooks, as travas e o medidor: `node --test testes/equipe-node.test.mjs testes/travas.test.mjs testes/medidor-travas.test.mjs testes/diagnostico.test.mjs testes/comportamento.test.mjs testes/desinstalar.test.mjs`
 - Testes de comportamento (rodam o Claude Code de verdade e gastam um pouco da assinatura; só quando o usuário pedir): `node testes/comportamento/rodar.mjs`
 - Conferir as ferramentas do Dart: `powershell -ExecutionPolicy Bypass -File .\testes\conferir-dart.ps1`
 - Os mesmos testes no PowerShell 7: troque `powershell -ExecutionPolicy Bypass -File` por `pwsh -File`.

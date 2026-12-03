@@ -54,6 +54,7 @@ flowchart TD
 | `projeto/mcp.dart.json` | registro do servidor MCP oficial do Dart | registrado pelo instalador quando o Dart 3.13+ está instalado, ou copiado como `.mcp.json` num projeto |
 | `projeto/mcp.codebase-memory.json` | registro do servidor do mapa do código (codebase-memory) | registrado pelo instalador (sempre, a menos que use `-SemMapa`), ou copiado como `.mcp.json` num projeto |
 | `ferramentas/registrar-mcp.mjs`, `ferramentas/ler-mcp.mjs` | scripts em Node que o instalador usa para registrar e ler servidores no `.claude.json` | usado pelo instalador |
+| `desinstalar.ps1`, `ferramentas/desinstalar.mjs` | o desinstalador: tira o que o instalador pôs e guarda tudo o que tirou (veja [Desinstalar](#desinstalar)) |
 | `projeto/verificador-comandos.txt` | modelo da lista de comandos que o verificador pode rodar | `.claude/` do projeto |
 | `settings/projeto.exemplo.json` | exemplo de bloqueios mais rígidos para um projeto | `.claude/settings.json` do projeto |
 | `exemplos/flutter-supabase/` | exemplo preenchido de `CLAUDE.md` e da lista do verificador | referência |
@@ -277,7 +278,7 @@ Limites:
 - **A guarda do implementador pega formatadores conhecidos, não toda forma de reformatar.** Um script próprio que reescreve arquivos passa. Quem cobre isso é a comparação de `git status` antes do commit.
 - **O Explore ainda vê um arquivo inteiro pelo histórico do git** (`git show HEAD:arquivo`). Isso fica liberado porque serve às perguntas de histórico; a trava de leitura vale para a ferramenta Read.
 - **A lista do verificador depende do git.** Se a pasta `.claude/` estiver no `.gitignore` do projeto, a checagem de commit não enxerga mudanças.
-- **Testes.** `testes/casos-guarda.txt` tem 456 casos e `testes/testar-guarda.ps1` roda todos do mesmo jeito que o hook, mais 77 cenários (78 no Windows: entrada vazia, JSON inválido, script ausente, lista fora de commit, lista ausente, worktree, pasta que sumiu, `cd` para a pasta da lista e outros). `testes/testar-instalador.ps1` faz 217 verificações (219 no Linux) em pastas temporárias, sem instalar nem baixar nada, com um `dart` falso para o servidor do Dart e um `python` falso (com `.venv` e `pip` simulados) para o Apoio Local. Os 189 testes em Node (`testes/*.test.mjs`) cobrem os hooks, as travas e o medidor, com repositórios git e sessões falsas montados no formato real (inclusive um segredo plantado num pedido, para garantir que ele não aparece na medição). Dois deles rodam a guarda de verdade e conferem que ela e o hook concordam sobre a lista do verificador (projeto numa subpasta e `.claude/` no `.gitignore`). `testes/conferir-dart.ps1` confere os nomes das ferramentas do servidor do Dart. A cada mudança no GitHub, todos rodam no Windows com o PowerShell 5.1 e com o PowerShell 7 e no Linux (Ubuntu 24.04) com o PowerShell 7, e o do Dart roda também com o servidor de verdade, nas versões 3.11.3, 3.12.0, 3.13.0 e na estável. Para rodar na sua máquina: `powershell -ExecutionPolicy Bypass -File .\testes\testar-guarda.ps1`. O app do Windows em si não é testado: os testes 4, 5 e 6 da instalação cobrem essa parte.
+- **Testes.** `testes/casos-guarda.txt` tem 456 casos e `testes/testar-guarda.ps1` roda todos do mesmo jeito que o hook, mais 77 cenários (78 no Windows: entrada vazia, JSON inválido, script ausente, lista fora de commit, lista ausente, worktree, pasta que sumiu, `cd` para a pasta da lista e outros). `testes/testar-instalador.ps1` faz 223 verificações (225 no Linux) em pastas temporárias, sem instalar nem baixar nada, com um `dart` falso para o servidor do Dart e um `python` falso (com `.venv` e `pip` simulados) para o Apoio Local. Os 196 testes em Node (`testes/*.test.mjs`) cobrem os hooks, as travas e o medidor, com repositórios git e sessões falsas montados no formato real (inclusive um segredo plantado num pedido, para garantir que ele não aparece na medição). Dois deles rodam a guarda de verdade e conferem que ela e o hook concordam sobre a lista do verificador (projeto numa subpasta e `.claude/` no `.gitignore`). `testes/conferir-dart.ps1` confere os nomes das ferramentas do servidor do Dart. A cada mudança no GitHub, todos rodam no Windows com o PowerShell 5.1 e com o PowerShell 7 e no Linux (Ubuntu 24.04) com o PowerShell 7, e o do Dart roda também com o servidor de verdade, nas versões 3.11.3, 3.12.0, 3.13.0 e na estável. Para rodar na sua máquina: `powershell -ExecutionPolicy Bypass -File .\testes\testar-guarda.ps1`. O app do Windows em si não é testado: os testes 4, 5 e 6 da instalação cobrem essa parte.
 
 ## Ferramentas de conectores
 
@@ -527,11 +528,38 @@ Depois de editar os arquivos do repositório, rode o instalador de novo.
 
 ## Desinstalar
 
-1. Apague `Explore.md`, `implementador.md`, `verificador.md` e `revisor.md` de `~/.claude/agents/`.
-2. Apague `equipe-agentes.md` de `~/.claude/rules/` e `guarda-comandos.ps1` e `equipe-manual-mestre.md` de `~/.claude/hooks/`.
-3. Em `~/.claude/settings.json`, remova as entradas listadas em `settings/global.json`, ou restaure a cópia `.bak` criada pelo instalador.
-4. Remova as entradas `codebase-memory`, `dart` e `apoio-local` de `mcpServers` em `%USERPROFILE%\.claude.json`, com o app fechado, ou restaure a cópia `.bak` dele. O programa sai com `codebase-memory-mcp uninstall`.
-5. Em `~/.claude/settings.json`, apague em `hooks` os grupos cujo comando aponta para `hooks/equipe-*.mjs`. Apague os arquivos `equipe-*.mjs` de `~/.claude/hooks/`, as pastas `~/.claude/skills/retro-equipe/` e `~/.claude/skills/objetivo/`, os arquivos `~/.claude/equipe-versao.json`, `equipe-aviso.json` e `equipe-memoria.json` e, se não quiser o histórico, a pasta `~/.claude/equipe-diario/`.
+Com o app do Claude fechado, num PowerShell (Windows):
+
+```powershell
+irm https://raw.githubusercontent.com/renangr87/claude-equipe-agentes/main/desinstalar.ps1 | iex
+```
+
+No Linux, num terminal:
+
+```bash
+git -C ~/claude-equipe-agentes pull --ff-only; node ~/claude-equipe-agentes/ferramentas/desinstalar.mjs
+```
+
+O que sai:
+
+- do `settings.json`: os hooks da equipe, as regras de permissão iguais às de `settings/global.json` e o tempo do terminal de 60 minutos. O resto do arquivo fica como está, inclusive o `model`. O desinstalador não sabe se uma dessas regras já era sua antes de instalar a equipe: ele lista cada regra que tirou, e todas continuam na cópia de segurança;
+- do `.claude.json` do usuário: os servidores `codebase-memory`, `dart` e `apoio-local`;
+- da pasta `.claude`: os quatro agentes, a regra global, a guarda, os hooks, o manual do mestre, as skills `/retro-equipe` e `/objetivo` e os arquivos `equipe-versao.json`, `equipe-aviso.json` e `equipe-memoria.json`.
+
+Nada é apagado. Os arquivos vão para `.claude/equipe-removida-<data>-<hora>/`, e cada arquivo alterado ganha uma cópia ao lado, com o sufixo `.bak-<data>-<hora>`. Para desfazer, devolva o conteúdo dessa pasta e restaure as cópias. Quando tiver certeza, apague a pasta.
+
+Opções: `--simular` só mostra o que seria removido; `--apagar-diario` leva junto o histórico das medições (`equipe-diario`), que por padrão fica onde está; `--destino <pasta>` aponta para outra pasta de configuração. Opção desconhecida para tudo, sem alterar nada. Com `irm`, as opções vão assim: `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/renangr87/claude-equipe-agentes/main/desinstalar.ps1))) --simular`.
+
+Feche o Claude Code antes. No Windows, com o app do Claude aberto o desinstalador não faz nada e pede para fechar: as sessões abertas continuariam chamando os hooks que saíram, e o app reescreve o `.claude.json`. Se o `settings.json` estiver inválido, nada é alterado nem movido. Se ele parar no meio (arquivo em uso, por exemplo), rode de novo: ele termina o que faltou.
+
+O que o desinstalador não tira, e você remove à mão se não usar mais:
+
+- o programa do mapa (`codebase-memory-mcp uninstall`) e as cópias antigas `.bak-<data>` que o instalador deixou ao lado dos arquivos;
+- a pasta `apoio-local-ollama`, o Ollama e o modelo dele;
+- a pasta `claude-memoria`, se você usou `-Memoria`;
+- a pasta `claude-equipe-agentes`;
+- nos projetos, `.claude/verificador-comandos.txt` e a pasta `.revisao/`, que deixam de ter efeito;
+- Node.js, Git, Python e PowerShell 7, que servem a outros programas.
 
 ## Limitações conhecidas
 

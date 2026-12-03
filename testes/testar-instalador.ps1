@@ -286,6 +286,29 @@ Conferir 'tempo do terminal: entra no env que ja existia' ($s.env.BASH_MAX_TIMEO
 $antes = [System.IO.File]::ReadAllText((Join-Path $d3j 'settings.json'))
 $r = Instalar $d3j @()
 Conferir 'tempo do terminal: repeticao nao muda o settings.json' ($antes.Length -gt 0 -and [System.IO.File]::ReadAllText((Join-Path $d3j 'settings.json')) -ceq $antes)
+# 3i. Desinstalar: sai o que o instalador pos, fica o que era do usuario, e da para instalar de novo
+$desinstalador = Join-Path $raiz 'desinstalar.ps1'
+$env:EQUIPE_TESTE_APP = 'fechado'
+$saida = & $exe -NoProfile -ExecutionPolicy Bypass -File $desinstalador --destino $d3j 2>&1
+$codigo = $LASTEXITCODE
+$texto = ($saida | Out-String)
+Conferir 'desinstalar: saiu com 0' ($codigo -eq 0 -and $texto -match 'Pronto\.')
+$s = Ler-Json (Join-Path $d3j 'settings.json')
+Conferir 'desinstalar: settings.json so com o que era do usuario' (($s | ConvertTo-Json -Depth 8 -Compress) -eq '{"env":{"OUTRA":"1"}}')
+$sairam = $true
+foreach ($rel in 'agents\Explore.md', 'agents\implementador.md', 'agents\verificador.md', 'agents\revisor.md', 'rules\equipe-agentes.md', 'hooks\guarda-comandos.ps1', 'hooks\equipe-pre.mjs', 'hooks\equipe-manual-mestre.md', 'skills\retro-equipe', 'skills\objetivo', 'equipe-versao.json') {
+    if (Test-Path -LiteralPath (Join-Path $d3j $rel)) { $sairam = $false; Write-Host "  ainda existe: $rel" }
+}
+Conferir 'desinstalar: agentes, regra, guarda, hooks e skills sairam' $sairam
+$guardados = @(Get-ChildItem -LiteralPath $d3j -Directory -Filter 'equipe-removida-*')
+Conferir 'desinstalar: o que saiu foi guardado' ($guardados.Count -eq 1 -and (Test-Path -LiteralPath (Join-Path $guardados[0].FullName 'agents\Explore.md')))
+$saida = & $exe -NoProfile -ExecutionPolicy Bypass -File $desinstalador --destino $d3j 2>&1
+Conferir 'desinstalar: de novo, nada a fazer' ($LASTEXITCODE -eq 0 -and (($saida | Out-String) -match 'nada foi alterado'))
+$r = Instalar $d3j @()
+$s = Ler-Json (Join-Path $d3j 'settings.json')
+Conferir 'desinstalar: da para instalar de novo' ($r.codigo -eq 0 -and (Test-Path -LiteralPath (Join-Path $d3j 'agents\Explore.md')) -and $s.env.BASH_MAX_TIMEOUT_MS -eq '3600000')
+Remove-Item Env:EQUIPE_TESTE_APP -ErrorAction SilentlyContinue
+
 $d3k = Join-Path $base 'tempo-sem-hooks'
 $r = Instalar $d3k @('-SemHooks')
 Conferir 'tempo do terminal: sem os hooks, nao grava' ($null -eq (Ler-Json (Join-Path $d3k 'settings.json')).PSObject.Properties['env'])
